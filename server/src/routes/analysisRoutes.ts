@@ -1,0 +1,77 @@
+import { Router } from 'express';
+import {
+  createAnalysis,
+  deleteAnalysis,
+  duplicateAnalysis,
+  getAnalysis,
+  listAnalyses,
+  updateAnalysis,
+} from '../controllers/analysisController';
+import {
+  createQuestion,
+  deleteQuestion,
+  getQuestions,
+  permanentDeleteQuestion,
+  restoreQuestion,
+  updateQuestion,
+} from '../controllers/questionController';
+import {
+  bulkUpdateScopeItems,
+  createScopeItem,
+  deleteScopeItem,
+  getScopeItems,
+  updateScopeItem,
+} from '../controllers/scopeController';
+import { createShareLink, revokeShareLink } from '../controllers/shareController';
+import { requireAuth } from '../middleware/auth';
+import { createRateLimiter } from '../middleware/rateLimit';
+import { validateBody } from '../middleware/validate';
+import {
+  bulkScopeUpdateSchema,
+  createAnalysisSchema,
+  createQuestionSchema,
+  createScopeItemSchema,
+  createShareSchema,
+  updateAnalysisSchema,
+  updateQuestionSchema,
+  updateScopeItemSchema,
+} from '../schemas/analysisSchemas';
+
+const router = Router();
+
+const aiAnalysisRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 20,
+  message: 'Too many AI analysis requests. Please wait a few minutes before trying again.',
+});
+
+router.use(requireAuth);
+
+// Analyses CRUD
+router.post('/', aiAnalysisRateLimit, validateBody(createAnalysisSchema), createAnalysis);
+router.get('/', listAnalyses);
+router.get('/:id', getAnalysis);
+router.patch('/:id', validateBody(updateAnalysisSchema), updateAnalysis);
+router.post('/:id/duplicate', duplicateAnalysis);
+router.delete('/:id', deleteAnalysis);
+
+// Clarification Questions
+router.get('/:id/questions', getQuestions);
+router.post('/:id/questions', validateBody(createQuestionSchema), createQuestion);
+router.patch('/:id/questions', validateBody(updateQuestionSchema), updateQuestion);
+router.delete('/:id/questions/:questionId', deleteQuestion);
+router.post('/:id/questions/:questionId/restore', restoreQuestion);
+router.delete('/:id/questions/:questionId/permanent', permanentDeleteQuestion);
+
+// Scope Checklist Items
+router.get('/:id/scope', getScopeItems);
+router.post('/:id/scope', validateBody(createScopeItemSchema), createScopeItem);
+router.patch('/:id/scope', validateBody(updateScopeItemSchema), updateScopeItem);
+router.patch('/:id/scope/bulk', validateBody(bulkScopeUpdateSchema), bulkUpdateScopeItems);
+router.delete('/:id/scope/:itemId', deleteScopeItem);
+
+// Share Links
+router.post('/:id/share', validateBody(createShareSchema), createShareLink);
+router.delete('/:id/share/:shareId', revokeShareLink);
+
+export default router;

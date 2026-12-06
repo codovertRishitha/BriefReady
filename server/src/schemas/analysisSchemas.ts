@@ -1,0 +1,80 @@
+import { z } from 'zod';
+
+export const createAnalysisSchema = z.object({
+  projectTitle: z.string().trim().max(200).optional(),
+  originalRequest: z
+    .string()
+    .trim()
+    .min(10, 'Please enter at least 10 characters describing the project request')
+    .max(15000, 'Request cannot exceed 15,000 characters'),
+});
+
+export const updateAnalysisSchema = z.object({
+  projectTitle: z.string().trim().min(1).max(200).optional(),
+  originalRequest: z.string().trim().min(10).max(15000).optional(),
+  status: z.enum(['DRAFT', 'IN_REVIEW', 'READY']).optional(),
+  summaryNotes: z.string().max(10000).optional(),
+  finalBrief: z.string().max(50000).optional(),
+  confirmedRequirements: z.array(z.any()).optional(),
+  unclearRequirements: z.array(z.any()).optional(),
+  missingInformation: z.array(z.any()).optional(),
+  ambiguityAnalysis: z.array(z.any()).optional(),
+  assumptionAnalysis: z.array(z.any()).optional(),
+  dependencyAnalysis: z.array(z.any()).optional(),
+});
+
+export const createQuestionSchema = z.object({
+  question: z.string().trim().min(3, 'Question cannot be empty').max(2000),
+  category: z.string().trim().max(100).default('General'),
+  relatedRequirement: z.string().trim().max(200).default(''),
+  whyItMatters: z.string().trim().max(1000).default(''),
+  priority: z.enum(['HIGH', 'MEDIUM', 'LOW']).default('MEDIUM'),
+});
+
+export const updateQuestionSchema = z.object({
+  id: z.string().min(1),
+  question: z.string().trim().min(3).max(2000).optional(),
+  category: z.string().trim().max(100).optional(),
+  relatedRequirement: z.string().trim().max(200).optional(),
+  whyItMatters: z.string().trim().max(1000).optional(),
+  priority: z.enum(['HIGH', 'MEDIUM', 'LOW']).optional(),
+  resolved: z.boolean().optional(),
+  order: z.number().int().min(0).optional(),
+});
+
+export const createScopeItemSchema = z.object({
+  title: z.string().trim().min(2, 'Title is required').max(200),
+  description: z.string().trim().max(2000).default(''),
+  whySuggested: z.string().trim().max(1000).default(''),
+  potentialBenefit: z.string().trim().max(1000).default(''),
+  relatedRequirement: z.string().trim().max(200).default(''),
+  category: z.string().trim().max(100).default('Custom'),
+  selected: z.boolean().default(true),
+  isOptionalRecommendation: z.boolean().default(false),
+  priority: z.enum(['HIGH', 'MEDIUM', 'LOW']).default('MEDIUM'),
+});
+
+export const updateScopeItemSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().trim().min(2).max(200).optional(),
+  description: z.string().trim().max(2000).optional(),
+  whySuggested: z.string().trim().max(1000).optional(),
+  potentialBenefit: z.string().trim().max(1000).optional(),
+  relatedRequirement: z.string().trim().max(200).optional(),
+  category: z.string().trim().max(100).optional(),
+  selected: z.boolean().optional(),
+  isOptionalRecommendation: z.boolean().optional(),
+  priority: z.enum(['HIGH', 'MEDIUM', 'LOW']).optional(),
+  resolved: z.boolean().optional(),
+  order: z.number().int().min(0).optional(),
+});
+
+export const bulkScopeUpdateSchema = z.object({
+  action: z.enum(['SELECT_ALL', 'CLEAR_ALL']),
+  isOptionalRecommendation: z.boolean().default(false),
+});
+
+export const createShareSchema = z.object({
+  scope: z.enum(['FULL', 'ANALYSIS', 'QUESTIONS', 'SCOPE']).default('FULL'),
+  expiresInDays: z.number().int().min(1).max(90).optional(),
+});
