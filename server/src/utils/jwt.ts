@@ -7,6 +7,10 @@ export interface JwtPayload {
 }
 
 export function signToken(payload: JwtPayload): string {
+  const exp = env.JWT_EXPIRES_IN?.trim().toLowerCase();
+  if (!exp || exp === 'never' || exp === 'none') {
+    return jwt.sign(payload, env.JWT_SECRET);
+  }
   const options: SignOptions = {
     expiresIn: env.JWT_EXPIRES_IN as SignOptions['expiresIn'],
   };
