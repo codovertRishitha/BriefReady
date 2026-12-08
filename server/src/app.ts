@@ -10,6 +10,7 @@ import settingsRoutes from './routes/settingsRoutes';
 import shareRoutes from './routes/shareRoutes';
 
 const app = express();
+app.set('trust proxy', 1);
 
 const allowedOrigins = env.CLIENT_URL.split(',')
   .map((o) => o.trim())

@@ -8,11 +8,10 @@ const envSchema = z.object({
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
   JWT_SECRET: z.string().min(8, 'JWT_SECRET must be at least 8 characters'),
   JWT_EXPIRES_IN: z.string().default('7d'),
-  CLIENT_URL: z.string().optional(),
-  FRONTEND_URL: z.string().optional(),
+  CLIENT_URL: z.string().default('http://localhost:5180'),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
-  GEMINI_API_KEY: z.string().trim().optional(),
-  GEMINI_MODEL: z.string().trim().default('gemini-3.5-flash-lite'),
+  GEMINI_API_KEY: z.string().optional().default(''),
+  GEMINI_MODEL: z.string().optional().default('gemini-2.5-flash'),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -22,7 +21,4 @@ if (!parsed.success) {
   process.exit(1);
 }
 
-export const env = {
-  ...parsed.data,
-  CLIENT_URL: parsed.data.CLIENT_URL || parsed.data.FRONTEND_URL || 'http://localhost:5180',
-};
+export const env = parsed.data;
