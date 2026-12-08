@@ -10,9 +10,13 @@ export class ApiError extends Error {
 }
 
 const viteEnv = (import.meta as unknown as { env?: Record<string, string | boolean | undefined> }).env;
-const configuredUrl = typeof viteEnv?.VITE_API_URL === 'string' ? viteEnv.VITE_API_URL.trim() : '';
-const API_BASE = configuredUrl
-  ? `${configuredUrl.replace(/\/$/, '')}/api`
+const rawUrl = typeof viteEnv?.VITE_API_URL === 'string' ? viteEnv.VITE_API_URL.trim() : '';
+const normalizedUrl =
+  rawUrl && !rawUrl.includes('localhost') && rawUrl.startsWith('http://')
+    ? rawUrl.replace(/^http:\/\//, 'https://')
+    : rawUrl;
+const API_BASE = normalizedUrl
+  ? `${normalizedUrl.replace(/\/$/, '')}/api`
   : viteEnv?.PROD
   ? 'https://briefready-1-qfpi.onrender.com/api'
   : '/api';
