@@ -8,7 +8,9 @@ const envSchema = z.object({
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
   JWT_SECRET: z.string().min(8, 'JWT_SECRET must be at least 8 characters'),
   JWT_EXPIRES_IN: z.string().default('never'),
-  CLIENT_URL: z.string().default('http://localhost:5180'),
+  CLIENT_URL: z
+    .string()
+    .default('https://briefready-client-e7li.vercel.app,http://localhost:5180'),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   GEMINI_API_KEY: z.string().optional().default(''),
   GEMINI_MODEL: z.string().optional().default('gemini-2.5-flash'),

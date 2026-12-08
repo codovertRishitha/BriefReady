@@ -12,9 +12,15 @@ import shareRoutes from './routes/shareRoutes';
 const app = express();
 app.set('trust proxy', 1);
 
-const allowedOrigins = env.CLIENT_URL.split(',')
-  .map((o) => o.trim())
-  .filter(Boolean);
+const allowedOrigins = Array.from(
+  new Set([
+    ...env.CLIENT_URL.split(',')
+      .map((o) => o.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
+    'https://briefready-client-e7li.vercel.app',
+    'http://localhost:5180',
+  ])
+);
 
 app.use(helmet());
 app.use(
