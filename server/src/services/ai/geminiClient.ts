@@ -5,8 +5,12 @@ import { AppError } from '../../utils/errors';
 let cachedClient: GoogleGenAI | null = null;
 let cachedKey = '';
 
+function getCleanApiKey(): string {
+  return (env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+}
+
 function getGeminiClient(): GoogleGenAI {
-  const key = env.GEMINI_API_KEY?.trim() || '';
+  const key = getCleanApiKey();
   if (!key) {
     throw new AppError(
       'GEMINI_API_KEY is not configured on the server.',
@@ -32,10 +36,11 @@ export async function generateStructuredJson<T>(
   options: StructuredJsonOptions
 ): Promise<T> {
   const ai = getGeminiClient();
+  const model = (env.GEMINI_MODEL || 'gemini-2.5-flash').trim().replace(/^["']|["']$/g, '');
 
   try {
     const response = await ai.models.generateContent({
-      model: env.GEMINI_MODEL || 'gemini-2.5-flash',
+      model,
       contents: options.userPrompt,
       config: {
         systemInstruction: options.systemInstruction,
@@ -52,9 +57,11 @@ export async function generateStructuredJson<T>(
     return JSON.parse(text) as T;
   } catch (err) {
     if (err instanceof AppError) throw err;
-    console.error('[GeminiClient] Error calling Gemini:', err);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    console.error('[GeminiClient] Error calling Gemini:', rawMsg);
+    const safeMsg = rawMsg.replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]');
     throw new AppError(
-      'Failed to generate analysis from Gemini AI. Please verify GEMINI_API_KEY and try again.',
+      `Gemini AI request failed (${model}): ${safeMsg}`,
       502,
       'AI_UPSTREAM_ERROR'
     );
