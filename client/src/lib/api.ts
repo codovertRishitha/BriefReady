@@ -9,9 +9,12 @@ export class ApiError extends Error {
   }
 }
 
-const viteEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-const API_BASE = viteEnv?.VITE_API_URL
-  ? `${viteEnv.VITE_API_URL.replace(/\/$/, '')}/api`
+const viteEnv = (import.meta as unknown as { env?: Record<string, string | boolean | undefined> }).env;
+const configuredUrl = typeof viteEnv?.VITE_API_URL === 'string' ? viteEnv.VITE_API_URL.trim() : '';
+const API_BASE = configuredUrl
+  ? `${configuredUrl.replace(/\/$/, '')}/api`
+  : viteEnv?.PROD
+  ? 'https://briefready-1-qfpi.onrender.com/api'
   : '/api';
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
