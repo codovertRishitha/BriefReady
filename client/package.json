@@ -14,7 +14,6 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^7.1.1",
-    "rollup": "npm:@rollup/wasm-node@^4.70.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
@@ -27,6 +26,6 @@
     "typescript": "^5.7.2"
   },
   "overrides": {
-    "rollup": "npm:@rollup/wasm-node@^4.30.0"
+    "rollup": "npm:@rollup/wasm-node@^4.70.0"
   }
 }
