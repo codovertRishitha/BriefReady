@@ -36,7 +36,7 @@ export async function generateStructuredJson<T>(
   options: StructuredJsonOptions
 ): Promise<T> {
   const ai = getGeminiClient();
-  const model = (env.GEMINI_MODEL || 'gemini-2.5-flash').trim().replace(/^["']|["']$/g, '');
+  const model = (env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim().replace(/^["']|["']$/g, '');
 
   try {
     const response = await ai.models.generateContent({
