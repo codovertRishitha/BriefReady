@@ -187,8 +187,8 @@ npm run build
 
 ## Team Members
 
-- **Rishitha Doddi** — [GitHub (`codovertRishitha`)](https://github.com/codovertRishitha) *(LinkedIn profile link not supplied in repository)*
-- **Kavish Arora** — [GitHub (`kavishsivak`)](https://github.com/kavishsivak) *(LinkedIn profile link not supplied in repository)*
+- **Rishitha Doddi** — [GitHub (`codovertRishitha`)](https://github.com/codovertRishitha) [LinkedIn (`Rishitha Doddi`)](https://www.linkedin.com/in/rishitha-doddi-505002338/)
+- **Kavish Arora** — [GitHub (`kavishsivak`)](https://github.com/kavishsivak) [LinkedIn (`Kavish Arora`)](https://www.linkedin.com/in/kavish-arora-2189513b6/)
 
 ---
 
