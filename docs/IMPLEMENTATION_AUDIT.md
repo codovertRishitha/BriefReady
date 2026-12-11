@@ -345,3 +345,36 @@ flowchart LR
 3. **Email Sending Scope (Phase 3):** Confirm whether **Copy + `mailto:`** is sufficient for Email drafts in Round 3, or if you want to configure a free-tier email provider (e.g., Resend) in Render staging.
 4. **JWT Expiration Policy:** Confirm whether to keep `JWT_EXPIRES_IN="never"` or switch staging/production to a finite lifetime (e.g., `7d`).
 5. **Phase 1 Authorization:** Approve proceeding to **Phase 1** (installing `node_modules`, adding Vitest/RTL/Supertest/Playwright/ESLint, creating `docker-compose.yml` for local MongoDB, and adding `.github/workflows/ci.yml`).
+
+
+---
+
+## 21. Phase 1 Completion & Verification
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commits only; nothing pushed to `origin` or `upstream`)
+
+### Implemented Changes
+1. **Dependencies & Tooling:** Installed `server/` and `client/` lockfile dependencies; added ESLint 9 flat configs (`server/eslint.config.mjs`, `client/eslint.config.mjs`), `lint`, and `typecheck` scripts.
+2. **Local MongoDB Compose:** Added `docker-compose.yml` pinned to `mongo:8.0`, bound to `127.0.0.1:27017`, with named volume `briefready_mongo_data` and `mongosh` healthcheck.
+3. **Automated Tests:**
+   - **Backend:** Vitest + Supertest (`server/tests/unit/`, `server/tests/integration/`) with fail-closed `assertSafeTestDatabaseUri()` guard (`server/tests/helpers/testDb.ts`) and test-only Gemini mock.
+   - **Frontend:** Vitest + React Testing Library + `user-event` (`client/src/__tests__/`) covering loading/empty states, validation, duplicate-submit guard, question/scope/brief editing, and share links.
+   - **Playwright:** `client/playwright.config.ts`, `client/e2e/smoke.spec.ts`, and `client/e2e/full.spec.ts` using `NODE_ENV=test` + `TEST_GEMINI_MOCK=true`.
+4. **Auth Reliability & Security:** Added `express-rate-limit` on `/api/auth/login` and `/api/auth/register`, bounded `trust proxy` via `TRUST_PROXY_HOPS` (default `1`), updated `JWT_EXPIRES_IN` default to `7d` with consistent cookie `maxAge` (`parseJwtExpiryMs`), and added `CLIENT_URL_PATTERN` for staging preview CORS. Production Render settings remain untouched.
+5. **GitHub Actions CI:** Added `.github/workflows/ci.yml` (push to `kavish`, PR to `main`, `workflow_dispatch`) with `mongo:8.0` service container, read-only `GITHUB_TOKEN`, and no deployment steps.
+
+### Phase 1 Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server`: `npm.cmd run lint` | **Passed** | 0 errors |
+| `server`: `npm.cmd run typecheck` | **Passed** | 0 errors |
+| `server`: `npm.cmd test` (unit) | **Passed** | 5 files, 17 tests passed |
+| `server`: `npm.cmd run build` | **Passed** | `tsc` clean |
+| `client`: `npm.cmd run lint` | **Passed** | 0 errors, 4 pre-existing `react-refresh` hook warnings |
+| `client`: `npm.cmd run typecheck` | **Passed** | `tsc -b` clean |
+| `client`: `npm.cmd test` (unit/component) | **Passed** | 4 files, 5 tests passed |
+| `client`: `npm.cmd run build` | **Passed** | `vite build` clean |
+| `server`: `test:integration` & `docker compose` | **Blocked locally** | Docker Desktop daemon not running (`//./pipe/dockerDesktopLinuxEngine` unavailable); runs in CI `mongo:8.0` container |
+| Playwright E2E (`smoke.spec.ts`, `full.spec.ts`) | **Discovered (`--list` passed); execution blocked locally** | Requires running MongoDB daemon + Chromium install (`npx playwright install chromium`); configured to run in CI |
+| Atlas / Render / Vercel Staging Dashboards | **Awaiting user action** | Requires user dashboard login & personal secret entry |

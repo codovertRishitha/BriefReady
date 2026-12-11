@@ -140,11 +140,16 @@ GEMINI_MODEL=gemini-3.5-flash-lite
 | `PORT` | No | Backend HTTP server port | `5500` |
 | `MONGODB_URI` | Yes | MongoDB connection string | — |
 | `JWT_SECRET` | Yes | Secret for signing JWT tokens/cookies (min 8 chars) | — |
-| `JWT_EXPIRES_IN` | No | Token expiration (`never`, `none`, or duration like `7d`) | `never` |
+| `JWT_EXPIRES_IN` | No | Token & cookie expiration (`7d`, `24h`, `30m`, or `never`) | `7d` |
 | `CLIENT_URL` | No | Comma-separated allowed CORS origins | `https://briefready-client-e7li.vercel.app,http://localhost:5180` |
+| `CLIENT_URL_PATTERN` | No | Optional regex for staging preview CORS origins | `""` |
 | `NODE_ENV` | No | Runtime mode (`development`, `production`, `test`) | `development` |
+| `TRUST_PROXY_HOPS` | No | Reverse-proxy hop count for `express` (`1` on Render) | `1` |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | No | Auth rate-limit window in milliseconds | `900000` (15m) |
+| `AUTH_RATE_LIMIT_MAX` | No | Max `/login` or `/register` requests per IP per window | `10` |
 | `GEMINI_API_KEY` | Yes (for AI) | Google Gemini API key (server-side only) | `""` |
 | `GEMINI_MODEL` | No | Gemini model identifier | `gemini-3.5-flash-lite` |
+| `TEST_MONGODB_URI` | Tests only | Explicit isolated test DB URI (must contain `test`, never Atlas SRV) | `mongodb://127.0.0.1:27017/briefready_test` |
 
 #### Frontend Environment Variables (Production / Custom API)
 
@@ -172,16 +177,42 @@ npm run dev
 - **Backend API:** `http://localhost:5500`
 - **Health Check:** `GET http://localhost:5500/api/health`
 
-### 4. Production Build Commands
+### 4. Local MongoDB (Docker Compose)
+
+Requires **Node.js 24+** (`v24.18.0` verified), **npm 11+**, and **Docker Desktop**:
 
 ```bash
-# Build & run backend (from server/)
-npm run build
-npm start
+# Start local MongoDB 8.0 (bound to 127.0.0.1:27017)
+docker compose up -d
 
-# Build frontend (from client/)
+# Stop local MongoDB (preserves named volume briefready_mongo_data)
+docker compose down
+```
+
+Local development URI: `mongodb://127.0.0.1:27017/briefready`
+
+### 5. Testing, Linting & CI
+
+```bash
+# Backend (from server/)
+npm run lint
+npm run typecheck
+npm test                  # Unit tests (no DB or Gemini key required)
+TEST_MONGODB_URI=mongodb://127.0.0.1:27017/briefready_test npm run test:integration
+npm run build
+
+# Frontend (from client/)
+npm run lint
+npm run typecheck
+npm test                  # Vitest + React Testing Library
+npm run test:e2e:smoke    # Playwright critical smoke tests (requires running app + TEST_GEMINI_MOCK=true)
+npm run test:e2e          # Full Playwright E2E regression suite
 npm run build
 ```
+
+- **Test Database Safety:** `test:integration` fails closed if `TEST_MONGODB_URI` is missing, uses `mongodb+srv://`, or targets a database name without `test`.
+- **CI (`.github/workflows/ci.yml`):** Runs on pushes to `kavish` (smoke E2E + all checks) and PRs targeting `main` (full E2E + all checks) using an isolated `mongo:8.0` service container and test-only Gemini mocking. CI never deploys.
+- **Staging Architecture:** Vercel Preview deployments must set `VITE_API_URL` to `https://briefready-api-staging.onrender.com` (Render Free service backed by a separate MongoDB Atlas Free M0 staging cluster). Production (`main`) remains untouched.
 
 ---
 
