@@ -1,4 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import { env } from '../config/env';
 import { AppError } from '../utils/errors';
 
@@ -14,7 +15,7 @@ interface Bucket {
 }
 
 /**
- * Lightweight in-memory rate limiter for expensive AI and auth endpoints.
+ * Lightweight in-memory rate limiter for expensive AI endpoints.
  */
 export function createRateLimiter({ windowMs, maxRequests, message }: RateLimitOptions) {
   const buckets = new Map<string, Bucket>();
@@ -44,4 +45,37 @@ export function createRateLimiter({ windowMs, maxRequests, message }: RateLimitO
     existing.count += 1;
     next();
   };
+}
+
+export interface AuthRateLimitOptions {
+  windowMs?: number;
+  max?: number;
+  enforceInTest?: boolean;
+}
+
+/**
+ * Authentication-specific rate limiter backed by express-rate-limit.
+ * Uses Express req.ip (with bounded trust proxy hops) and returns non-sensitive 429 errors.
+ */
+export function createAuthRateLimiter(options: AuthRateLimitOptions = {}) {
+  const windowMs = options.windowMs ?? env.AUTH_RATE_LIMIT_WINDOW_MS;
+  const max = options.max ?? env.AUTH_RATE_LIMIT_MAX;
+  const enforceInTest = options.enforceInTest ?? false;
+
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: () => env.NODE_ENV === 'test' && !enforceInTest,
+    handler: (_req: Request, _res: Response, next: NextFunction) => {
+      next(
+        new AppError(
+          'Too many authentication attempts. Please wait before trying again.',
+          429,
+          'RATE_LIMIT_EXCEEDED'
+        )
+      );
+    },
+  });
 }

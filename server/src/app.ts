@@ -10,7 +10,9 @@ import settingsRoutes from './routes/settingsRoutes';
 import shareRoutes from './routes/shareRoutes';
 
 const app = express();
-app.set('trust proxy', 1);
+// Render sits 1 reverse-proxy hop in front of the Node process.
+// Bounding trust proxy to a finite hop count prevents X-Forwarded-For IP spoofing.
+app.set('trust proxy', env.TRUST_PROXY_HOPS);
 
 const allowedOrigins = Array.from(
   new Set([
@@ -22,11 +24,19 @@ const allowedOrigins = Array.from(
   ])
 );
 
+const allowedOriginPattern = env.CLIENT_URL_PATTERN
+  ? new RegExp(env.CLIENT_URL_PATTERN)
+  : null;
+
 app.use(helmet());
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (
+        !origin ||
+        allowedOrigins.includes(origin) ||
+        (allowedOriginPattern && allowedOriginPattern.test(origin))
+      ) {
         callback(null, true);
         return;
       }
