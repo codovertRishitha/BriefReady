@@ -21,3 +21,9 @@ client/.env
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Playwright
+client/playwright-report/
+client/test-results/
+playwright-report/
+test-results/

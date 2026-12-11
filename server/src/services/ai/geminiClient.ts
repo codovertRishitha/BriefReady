@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { env } from '../../config/env';
 import { AppError } from '../../utils/errors';
+import { getTestOnlyGeminiMockResponse } from './testMock';
 
 let cachedClient: GoogleGenAI | null = null;
 let cachedKey = '';
@@ -35,6 +36,10 @@ export interface StructuredJsonOptions {
 export async function generateStructuredJson<T>(
   options: StructuredJsonOptions
 ): Promise<T> {
+  if (env.NODE_ENV === 'test' && process.env.TEST_GEMINI_MOCK === 'true') {
+    return getTestOnlyGeminiMockResponse(options.userPrompt) as T;
+  }
+
   const ai = getGeminiClient();
   const model = (env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim().replace(/^["']|["']$/g, '');
 
