@@ -147,7 +147,8 @@ GEMINI_MODEL=gemini-3.5-flash-lite
 | `TRUST_PROXY_HOPS` | No | Reverse-proxy hop count for `express` (`1` on Render) | `1` |
 | `AUTH_RATE_LIMIT_WINDOW_MS` | No | Auth rate-limit window in milliseconds | `900000` (15m) |
 | `AUTH_RATE_LIMIT_MAX` | No | Max `/login` or `/register` requests per IP per window | `10` |
-| `GEMINI_API_KEY` | Yes (for AI) | Google Gemini API key (server-side only) | `""` |
+| `AI_PROVIDER` | No | `gemini` (default, requires key) or `mock` (offline deterministic local dev; blocked in `production`) | `gemini` |
+| `GEMINI_API_KEY` | Yes when `AI_PROVIDER=gemini` | Google Gemini API key (server-side only; not required when `AI_PROVIDER=mock`) | `""` |
 | `GEMINI_MODEL` | No | Gemini model identifier | `gemini-3.5-flash-lite` |
 | `TEST_MONGODB_URI` | Tests only | Explicit isolated test DB URI (must contain `test`, never Atlas SRV) | `mongodb://127.0.0.1:27017/briefready_test` |
 
@@ -210,6 +211,9 @@ npm run test:e2e          # Full Playwright E2E regression suite
 npm run build
 ```
 
+- **Local Mock Mode (No Gemini Key Required):** Copy `server/.env.example` to `server/.env` (sets `AI_PROVIDER="mock"`), start local MongoDB with `docker compose up -d`, then run `npm run dev` in both `server/` and `client/`. The UI shows a **Demo Mode · Mock AI** indicator so simulated output is never confused with live Gemini results.
+- **Test-Only Mock:** Automated tests set `NODE_ENV=test` and `TEST_GEMINI_MOCK=true` so CI and local tests never hit Gemini.
+- **Live Gemini Mode & Staging:** Set `AI_PROVIDER="gemini"` and provide a valid server-side `GEMINI_API_KEY`. Missing keys fail immediately with `503 AI_NOT_CONFIGURED` (never silently fall back to mock). `AI_PROVIDER="mock"` is rejected at startup when `NODE_ENV="production"`.
 - **Test Database Safety:** `test:integration` fails closed if `TEST_MONGODB_URI` is missing, uses `mongodb+srv://`, or targets a database name without `test`.
 - **CI (`.github/workflows/ci.yml`):** Runs on pushes to `kavish` (smoke E2E + all checks) and PRs targeting `main` (full E2E + all checks) using an isolated `mongo:8.0` service container and test-only Gemini mocking. CI never deploys.
 - **Staging Architecture:** Vercel Preview deployments must set `VITE_API_URL` to `https://briefready-api-staging.onrender.com` (Render Free service backed by a separate MongoDB Atlas Free M0 staging cluster). Production (`main`) remains untouched.

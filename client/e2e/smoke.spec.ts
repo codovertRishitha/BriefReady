@@ -29,11 +29,19 @@ test.describe('Critical Smoke Suite', () => {
     // Navigate to Clarification & Scope
     await page.getByRole('link', { name: 'Clarification & Scope', exact: true }).click();
     await expect(page).toHaveURL(/\/analyses\/[^/]+\/clarification/);
-    await expect(page.getByText(/Which payment gateway/i)).toBeVisible();
+    await expect(
+      page.getByText('Which payment gateway (Stripe, Razorpay, or PayPal) should be integrated?', {
+        exact: true,
+      })
+    ).toBeVisible();
 
     // Refresh browser and verify session & route remain intact
     await page.reload();
     await expect(page).toHaveURL(/\/analyses\/[^/]+\/clarification/);
-    await expect(page.getByText(/Which payment gateway/i)).toBeVisible();
+    await expect(
+      page.getByText('Which payment gateway (Stripe, Razorpay, or PayPal) should be integrated?', {
+        exact: true,
+      })
+    ).toBeVisible();
   });
 });

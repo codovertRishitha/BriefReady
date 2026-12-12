@@ -11,6 +11,7 @@ import {
   generateQuestionsAndScope,
   verifyEvidenceQuote,
 } from '../services/ai';
+import { getActiveAiProvider } from '../services/ai/geminiClient';
 import {
   ConfirmedRequirement,
   MissingInformationItem,
@@ -99,6 +100,7 @@ export async function createAnalysis(
       assumptionAnalysis: requirementResult.assumptionAnalysis,
       dependencyAnalysis,
       finalBrief,
+      aiProvider: getActiveAiProvider(),
     });
 
     const questions = await ClarificationQuestion.insertMany(

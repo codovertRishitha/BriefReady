@@ -423,6 +423,9 @@ export function RequirementAnalysisPage() {
             <CheckCircle2 className="h-4 w-4 text-emerald-500" />
             <h2 className="text-base font-semibold text-ink">A. Confirmed Requirements</h2>
             <Badge variant="green">{confirmedCount}</Badge>
+            {analysis.aiProvider === 'mock' && (
+              <Badge variant="amber">Demo Mode · Mock AI</Badge>
+            )}
             {analysis.briefSyncStatus === 'SYNCED' && (
               <Badge variant="green">Brief up to date</Badge>
             )}

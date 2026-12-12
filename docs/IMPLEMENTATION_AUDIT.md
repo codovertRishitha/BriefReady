@@ -507,3 +507,28 @@ flowchart LR
 | `server` integration tests (`mongo:8.0`) | **Passed** | 3 files, 10 tests (`11.75s`) |
 | `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
 | `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 5 files, 9 tests (initial parallel fork pool timed out on Windows; passed cleanly sequentially) |
+
+
+---
+
+## 26. Phase 2.4 — Offline Mock AI Provider & Setup Improvements
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Architecture & Configuration
+- **Explicit Provider Selection (`server/src/config/env.ts`):** Added `AI_PROVIDER` (`'gemini' | 'mock'`, default `'gemini'`). Invalid values fail startup via Zod. `NODE_ENV=production` with `AI_PROVIDER=mock` is explicitly rejected via `superRefine`.
+- **Provider Routing (`server/src/services/ai/geminiClient.ts`):** Added `getActiveAiProvider()`. Routes to `mockProvider.ts` only when `AI_PROVIDER=mock` or `NODE_ENV=test && TEST_GEMINI_MOCK=true`. Gemini mode never silently falls back to mock on missing key (`503 AI_NOT_CONFIGURED`) or upstream errors.
+- **Deterministic Input-Aware Mock (`server/src/services/ai/mockProvider.ts`):** Replaced the hardcoded `testMock.ts` with a deterministic provider that extracts verbatim evidence quotes from `<CLIENT_REQUEST>`, detects domain features/subjective wording, and generates schema-valid requirements, questions, core/optional scope (`selected: false`), and `finalBrief`. Zero Gemini SDK or network calls.
+- **UI Mode Visibility:** `GET /api/health` exposes `aiProvider` (`'gemini' | 'mock'`, no secrets). `Analysis` persists optional `aiProvider` on creation. Subtle **Demo Mode · Mock AI** badges appear on `DashboardPage`, `RequirementAnalysisPage`, and `ClarificationScopePage` only in mock mode.
+- **Setup Docs:** Updated `server/.env.example` (sets `AI_PROVIDER="mock"` for frictionless local setup) and `README.md` (documents local mock, test-only mock, live Gemini, and production/staging guardrails).
+
+### Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests | **Passed** | 9 files (incl. `aiProvider.test.ts` validating env guardrails, `503` missing key, mock output & `verifyEvidenceQuote`) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 3 files, 10 tests |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 5 files, 10 tests (incl. Demo Mode badge toggle) |
+| Playwright E2E (`AI_PROVIDER=mock`, no `GEMINI_API_KEY`) | **Passed** | Verified full end-to-end offline workflow without Gemini key |

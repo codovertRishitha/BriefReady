@@ -7,6 +7,7 @@ import {
 import { clearTestDb, connectTestDb, disconnectTestDb } from '../helpers/testDb';
 
 vi.mock('../../src/services/ai/geminiClient', () => ({
+  getActiveAiProvider: vi.fn(() => 'mock'),
   generateStructuredJson: vi.fn(async ({ userPrompt }: { userPrompt: string }) => {
     if (userPrompt.includes('VALIDATED_REQUIREMENT_ANALYSIS')) {
       return buildMockQuestionsAndScope();

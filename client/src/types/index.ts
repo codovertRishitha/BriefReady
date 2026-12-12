@@ -88,6 +88,7 @@ export interface Analysis {
   dependencyAnalysis: DependencyImpactItem[];
   summaryNotes?: string;
   finalBrief?: string;
+  aiProvider?: 'gemini' | 'mock';
   briefSourceVersion?: number;
   briefSyncedVersion?: number;
   briefSourceHash?: string;

@@ -30,8 +30,11 @@ vi.mock('../contexts/ThemeContext', () => ({
 }));
 
 describe('DashboardPage', () => {
-  it('shows validation error for short request and prevents duplicate submissions', async () => {
-    const getSpy = vi.spyOn(api, 'get').mockResolvedValue([]);
+  it('shows validation error for short request, hides demo badge in gemini mode, and prevents duplicate submissions', async () => {
+    const getSpy = vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path === '/health') return { status: 'ok', aiProvider: 'gemini' };
+      return [];
+    });
     let resolvePost!: (v: unknown) => void;
     const postSpy = vi.spyOn(api, 'post').mockImplementation(
       () =>
@@ -50,6 +53,7 @@ describe('DashboardPage', () => {
     );
 
     await waitFor(() => expect(getSpy).toHaveBeenCalledWith('/analyses?sort=updated'));
+    expect(screen.queryByText(/Demo Mode · Mock AI/i)).not.toBeInTheDocument();
 
     const submitBtn = screen.getByRole('button', { name: /analyze request/i });
     await user.click(submitBtn);
@@ -65,5 +69,24 @@ describe('DashboardPage', () => {
     expect(postSpy).toHaveBeenCalledTimes(1);
     resolvePost({ analysis: { id: 'a1' } });
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/analyses/a1/requirements'));
+  });
+
+  it('displays Demo Mode indicator when backend reports aiProvider: mock', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path === '/health') return { status: 'ok', aiProvider: 'mock' };
+      return [];
+    });
+
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <DashboardPage />
+        </ToastProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText(/Demo Mode · Mock AI/i)).toBeInTheDocument()
+    );
   });
 });

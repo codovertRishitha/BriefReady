@@ -1227,6 +1227,9 @@ export function ClarificationScopePage() {
               <h2 className="text-lg font-semibold text-ink">
                 Section C — Final Project Brief
               </h2>
+              {analysis.aiProvider === 'mock' && (
+                <Badge variant="amber">Demo Mode · Mock AI</Badge>
+              )}
               {syncState === 'syncing' && <Badge variant="brand">Synchronizing brief…</Badge>}
               {syncState === 'synced' && <Badge variant="green">Brief up to date</Badge>}
               {syncState === 'manual_override' && (

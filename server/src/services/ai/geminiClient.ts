@@ -1,10 +1,28 @@
 import { GoogleGenAI } from '@google/genai';
 import { env } from '../../config/env';
 import { AppError } from '../../utils/errors';
-import { getTestOnlyGeminiMockResponse } from './testMock';
+import { getMockAiResponse } from './mockProvider';
+
+export type AiProviderName = 'gemini' | 'mock';
 
 let cachedClient: GoogleGenAI | null = null;
 let cachedKey = '';
+
+/**
+ * Resolves the active AI provider explicitly.
+ * - `mock`: only when AI_PROVIDER=mock (blocked in production by env.ts)
+ *   or when NODE_ENV=test && TEST_GEMINI_MOCK=true.
+ * - `gemini`: default everywhere else; never silently falls back to mock.
+ */
+export function getActiveAiProvider(): AiProviderName {
+  if (env.AI_PROVIDER === 'mock') {
+    return 'mock';
+  }
+  if (env.NODE_ENV === 'test' && process.env.TEST_GEMINI_MOCK === 'true') {
+    return 'mock';
+  }
+  return 'gemini';
+}
 
 function getCleanApiKey(): string {
   return (env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
@@ -14,7 +32,7 @@ function getGeminiClient(): GoogleGenAI {
   const key = getCleanApiKey();
   if (!key) {
     throw new AppError(
-      'GEMINI_API_KEY is not configured on the server.',
+      'GEMINI_API_KEY is not configured on the server. Set GEMINI_API_KEY or enable explicit local mock mode with AI_PROVIDER=mock.',
       503,
       'AI_NOT_CONFIGURED'
     );
@@ -36,8 +54,8 @@ export interface StructuredJsonOptions {
 export async function generateStructuredJson<T>(
   options: StructuredJsonOptions
 ): Promise<T> {
-  if (env.NODE_ENV === 'test' && process.env.TEST_GEMINI_MOCK === 'true') {
-    return getTestOnlyGeminiMockResponse(options.userPrompt) as T;
+  if (getActiveAiProvider() === 'mock') {
+    return getMockAiResponse(options.userPrompt) as T;
   }
 
   const ai = getGeminiClient();

@@ -8,6 +8,7 @@ import analysisRoutes from './routes/analysisRoutes';
 import authRoutes from './routes/authRoutes';
 import settingsRoutes from './routes/settingsRoutes';
 import shareRoutes from './routes/shareRoutes';
+import { getActiveAiProvider } from './services/ai/geminiClient';
 
 const app = express();
 // Render sits 1 reverse-proxy hop in front of the Node process.
@@ -54,6 +55,7 @@ app.get('/api/health', (_req, res) => {
     data: {
       service: 'briefready-api',
       status: 'ok',
+      aiProvider: getActiveAiProvider(),
       timestamp: new Date().toISOString(),
     },
   });

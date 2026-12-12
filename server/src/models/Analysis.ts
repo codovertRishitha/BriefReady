@@ -24,6 +24,7 @@ export interface IAnalysis extends Document {
   dependencyAnalysis: DependencyImpactItem[];
   summaryNotes?: string;
   finalBrief?: string;
+  aiProvider?: 'gemini' | 'mock';
   briefSourceVersion?: number;
   briefSyncedVersion?: number;
   briefSourceHash?: string;
@@ -89,6 +90,11 @@ const analysisSchema = new Schema<IAnalysis>(
     finalBrief: {
       type: String,
       default: '',
+    },
+    aiProvider: {
+      type: String,
+      enum: ['gemini', 'mock'],
+      default: 'gemini',
     },
     briefSourceVersion: {
       type: Number,
