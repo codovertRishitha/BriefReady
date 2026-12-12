@@ -15,7 +15,7 @@ import {
   Square,
   Trash2,
 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ShareModal } from '../components/common/ShareModal';
 import { AppShell } from '../components/layout/AppShell';
@@ -24,6 +24,7 @@ import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
 import {
   AnalysisBundle,
+  BriefSyncResult,
   ClarificationQuestion,
   PriorityLevel,
   ScopeItem,
@@ -69,6 +70,26 @@ export function ClarificationScopePage() {
   const [questionTab, setQuestionTab] = useState<'ACTIVE' | 'DELETED'>('ACTIVE');
   const [briefDraft, setBriefDraft] = useState('');
   const [savingBrief, setSavingBrief] = useState(false);
+  const [briefDirty, setBriefDirty] = useState(false);
+  const [syncState, setSyncState] = useState<
+    'idle' | 'syncing' | 'synced' | 'manual_override' | 'failed'
+  >('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const syncTimerRef = useRef<number | null>(null);
+  const syncSeqRef = useRef(0);
+  const briefDirtyRef = useRef(false);
+
+  useEffect(() => {
+    briefDirtyRef.current = briefDirty;
+  }, [briefDirty]);
+
+  useEffect(() => {
+    return () => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+      }
+    };
+  }, []);
 
   const buildBriefMarkdown = (b: AnalysisBundle) => {
     const a = b.analysis;
@@ -123,6 +144,17 @@ export function ClarificationScopePage() {
       .then((data) => {
         setBundle(data);
         setBriefDraft(data.analysis.finalBrief?.trim() || buildBriefMarkdown(data));
+        setBriefDirty(false);
+        if (data.analysis.briefSyncStatus === 'FAILED') {
+          setSyncState('failed');
+          setSyncError(data.analysis.briefLastError || 'Brief synchronization failed.');
+        } else if (data.analysis.briefManualOverride) {
+          setSyncState('manual_override');
+          setSyncError(null);
+        } else {
+          setSyncState('synced');
+          setSyncError(null);
+        }
       })
       .catch((err) => {
         toast(err instanceof Error ? err.message : 'Failed to load brief', 'error');
@@ -150,6 +182,93 @@ export function ClarificationScopePage() {
     setTimeout(() => setCopiedId(null), 1800);
   };
 
+  const scheduleBriefRefresh = () => {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    setSyncState('syncing');
+    setSyncError(null);
+    const seq = ++syncSeqRef.current;
+
+    syncTimerRef.current = window.setTimeout(async () => {
+      try {
+        const refreshed = await api.get<AnalysisBundle>(`/analyses/${analysis.id}`);
+        if (seq !== syncSeqRef.current) return;
+
+        setBundle((prev) =>
+          prev ? { ...prev, analysis: refreshed.analysis } : refreshed
+        );
+
+        if (refreshed.analysis.briefSyncStatus === 'FAILED') {
+          setSyncState('failed');
+          setSyncError(refreshed.analysis.briefLastError || 'Brief synchronization failed.');
+          return;
+        }
+
+        if (refreshed.analysis.briefManualOverride || briefDirtyRef.current) {
+          setSyncState('manual_override');
+          return;
+        }
+
+        if (refreshed.analysis.finalBrief) {
+          setBriefDraft(refreshed.analysis.finalBrief);
+        }
+        setSyncState('synced');
+      } catch (err) {
+        if (seq !== syncSeqRef.current) return;
+        setSyncState('failed');
+        setSyncError(
+          err instanceof Error ? err.message : 'Failed to refresh synchronized brief'
+        );
+      }
+    }, 150);
+  };
+
+  const syncBriefFromServer = async (force = false) => {
+    setSyncState('syncing');
+    setSyncError(null);
+    const seq = ++syncSeqRef.current;
+    try {
+      const result = await api.post<BriefSyncResult>(
+        `/analyses/${analysis.id}/brief/sync`,
+        { force }
+      );
+      if (seq !== syncSeqRef.current) return;
+
+      if (result.analysis) {
+        setBundle((prev) =>
+          prev ? { ...prev, analysis: result.analysis! } : prev
+        );
+        if (force || (!result.analysis.briefManualOverride && !briefDirtyRef.current)) {
+          setBriefDraft(result.analysis.finalBrief || '');
+          setBriefDirty(false);
+        }
+      }
+
+      if (result.status === 'FAILED') {
+        setSyncState('failed');
+        setSyncError(result.error || 'Brief synchronization failed.');
+        toast(result.error || 'Failed to synchronize brief', 'error');
+        return;
+      }
+
+      if (result.status === 'MANUAL_OVERRIDE' && !force) {
+        setSyncState('manual_override');
+        toast('Manual brief edits preserved');
+        return;
+      }
+
+      setSyncState('synced');
+      toast(force ? 'Brief regenerated and saved' : 'Brief synchronized');
+    } catch (err) {
+      if (seq !== syncSeqRef.current) return;
+      const msg = err instanceof Error ? err.message : 'Failed to synchronize brief';
+      setSyncState('failed');
+      setSyncError(msg);
+      toast(msg, 'error');
+    }
+  };
+
   // --- Question Handlers ---
   const handleSaveQuestion = async (q: ClarificationQuestion) => {
     if (!qDraft.trim()) return;
@@ -158,12 +277,17 @@ export function ClarificationScopePage() {
         `/analyses/${analysis.id}/questions`,
         { id: q.id, question: qDraft.trim() }
       );
-      setBundle({
-        ...bundle,
-        questions: questions.map((item) => (item.id === q.id ? updated : item)),
-      });
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              questions: prev.questions.map((item) => (item.id === q.id ? updated : item)),
+            }
+          : prev
+      );
       setEditingQId(null);
       toast('Question updated');
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to update question', 'error');
     }
@@ -175,11 +299,16 @@ export function ClarificationScopePage() {
         `/analyses/${analysis.id}/questions`,
         { id: q.id, resolved: !q.resolved }
       );
-      setBundle({
-        ...bundle,
-        questions: questions.map((item) => (item.id === q.id ? updated : item)),
-      });
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              questions: prev.questions.map((item) => (item.id === q.id ? updated : item)),
+            }
+          : prev
+      );
       toast(updated.resolved ? 'Question marked resolved' : 'Question reopened');
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to update question', 'error');
     }
@@ -194,11 +323,16 @@ export function ClarificationScopePage() {
         `/analyses/${analysis.id}/questions`,
         { id: q.id, priority }
       );
-      setBundle({
-        ...bundle,
-        questions: questions.map((item) => (item.id === q.id ? updated : item)),
-      });
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              questions: prev.questions.map((item) => (item.id === q.id ? updated : item)),
+            }
+          : prev
+      );
       toast(`Priority updated to ${priority}`);
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to update priority', 'error');
     }
@@ -209,8 +343,12 @@ export function ClarificationScopePage() {
     try {
       const updated = await api.patch<AnalysisBundle['analysis']>(`/analyses/${analysis.id}`, {
         finalBrief: briefDraft,
+        briefManualOverride: true,
       });
-      setBundle({ ...bundle, analysis: updated });
+      setBundle((prev) => (prev ? { ...prev, analysis: updated } : prev));
+      setBriefDirty(false);
+      setSyncState('manual_override');
+      setSyncError(null);
       toast('Final project brief saved');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to save brief', 'error');
@@ -248,6 +386,7 @@ export function ClarificationScopePage() {
       });
       setAddQOpen(false);
       toast('Custom question added');
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to add question', 'error');
     }
@@ -265,6 +404,7 @@ export function ClarificationScopePage() {
         deletedQuestions: removed ? [removed, ...deletedQuestions] : deletedQuestions,
       });
       toast('Question moved to Deleted tab');
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to delete question', 'error');
     }
@@ -281,6 +421,7 @@ export function ClarificationScopePage() {
         deletedQuestions: deletedQuestions.filter((q) => q.id !== questionId),
       });
       toast('Question restored');
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to restore question', 'error');
     }
@@ -294,6 +435,7 @@ export function ClarificationScopePage() {
         deletedQuestions: deletedQuestions.filter((q) => q.id !== questionId),
       });
       toast('Question permanently deleted');
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to permanently delete question', 'error');
     }
@@ -306,10 +448,15 @@ export function ClarificationScopePage() {
         id: item.id,
         selected: !item.selected,
       });
-      setBundle({
-        ...bundle,
-        scopeItems: scopeItems.map((s) => (s.id === item.id ? updated : s)),
-      });
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              scopeItems: prev.scopeItems.map((s) => (s.id === item.id ? updated : s)),
+            }
+          : prev
+      );
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to update item', 'error');
     }
@@ -323,12 +470,17 @@ export function ClarificationScopePage() {
         title: scopeDraft.title.trim(),
         description: scopeDraft.description.trim(),
       });
-      setBundle({
-        ...bundle,
-        scopeItems: scopeItems.map((s) => (s.id === item.id ? updated : s)),
-      });
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              scopeItems: prev.scopeItems.map((s) => (s.id === item.id ? updated : s)),
+            }
+          : prev
+      );
       setEditingScopeId(null);
       toast('Scope item updated');
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to update scope item', 'error');
     }
@@ -341,11 +493,16 @@ export function ClarificationScopePage() {
         isOptionalRecommendation: false,
         selected: true,
       });
-      setBundle({
-        ...bundle,
-        scopeItems: scopeItems.map((s) => (s.id === item.id ? updated : s)),
-      });
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              scopeItems: prev.scopeItems.map((s) => (s.id === item.id ? updated : s)),
+            }
+          : prev
+      );
       toast(`"${item.title}" added to Suggested Scope Checklist`);
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to add to scope', 'error');
     }
@@ -357,8 +514,9 @@ export function ClarificationScopePage() {
         `/analyses/${analysis.id}/scope/bulk`,
         { action, isOptionalRecommendation: false }
       );
-      setBundle({ ...bundle, scopeItems: updatedList });
+      setBundle((prev) => (prev ? { ...prev, scopeItems: updatedList } : prev));
       toast(action === 'SELECT_ALL' ? 'All scope items selected' : 'Scope selection cleared');
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to update checklist', 'error');
     }
@@ -369,7 +527,9 @@ export function ClarificationScopePage() {
     if (newScope.title.trim().length < 2) return;
     try {
       const created = await api.post<ScopeItem>(`/analyses/${analysis.id}/scope`, newScope);
-      setBundle({ ...bundle, scopeItems: [...scopeItems, created] });
+      setBundle((prev) =>
+        prev ? { ...prev, scopeItems: [...prev.scopeItems, created] } : prev
+      );
       setNewScope({
         title: '',
         description: '',
@@ -381,6 +541,7 @@ export function ClarificationScopePage() {
       });
       setAddScopeOpen(false);
       toast('Scope item added');
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to add scope item', 'error');
     }
@@ -389,11 +550,16 @@ export function ClarificationScopePage() {
   const handleDeleteScope = async (itemId: string) => {
     try {
       await api.delete(`/analyses/${analysis.id}/scope/${itemId}`);
-      setBundle({
-        ...bundle,
-        scopeItems: scopeItems.filter((s) => s.id !== itemId),
-      });
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              scopeItems: prev.scopeItems.filter((s) => s.id !== itemId),
+            }
+          : prev
+      );
       toast('Scope item removed');
+      scheduleBriefRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to delete scope item', 'error');
     }
@@ -1057,23 +1223,42 @@ export function ClarificationScopePage() {
       <section className="mt-10">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-ink">
-              Section C — Final Project Brief
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-semibold text-ink">
+                Section C — Final Project Brief
+              </h2>
+              {syncState === 'syncing' && <Badge variant="brand">Synchronizing brief…</Badge>}
+              {syncState === 'synced' && <Badge variant="green">Brief up to date</Badge>}
+              {syncState === 'manual_override' && (
+                <Badge variant="amber">Manual edits preserved</Badge>
+              )}
+              {syncState === 'failed' && <Badge variant="red">Sync failed</Badge>}
+            </div>
             <p className="mt-0.5 text-xs text-ink-secondary">
-              Edit, save, copy, or export the development-ready brief before sharing with the client.
+              {syncState === 'manual_override'
+                ? 'Your manual brief edits are preserved. Click Replace with Latest to sync from current questions & scope.'
+                : syncState === 'failed'
+                ? syncError || 'Failed to synchronize brief. Your question and scope edits remain saved.'
+                : 'Automatically stays synchronized with saved requirements, questions, and scope.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {syncState === 'failed' && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void syncBriefFromServer(false)}
+              >
+                Retry Sync
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => {
-                setBriefDraft(buildBriefMarkdown(bundle));
-                toast('Brief regenerated from current scope & questions');
-              }}
+              loading={syncState === 'syncing'}
+              onClick={() => void syncBriefFromServer(true)}
             >
-              Regenerate Brief
+              {syncState === 'manual_override' ? 'Replace with Latest' : 'Regenerate Brief'}
             </Button>
             <Button
               variant="secondary"
@@ -1100,7 +1285,11 @@ export function ClarificationScopePage() {
           <textarea
             rows={14}
             value={briefDraft}
-            onChange={(e) => setBriefDraft(e.target.value)}
+            onChange={(e) => {
+              setBriefDraft(e.target.value);
+              setBriefDirty(true);
+              setSyncState('manual_override');
+            }}
             aria-label="Editable final project brief"
             className="w-full rounded-lg border border-line bg-surface p-3.5 font-mono text-xs leading-relaxed text-ink focus:border-brand-500 focus:outline-none"
           />

@@ -2,6 +2,7 @@ export type PriorityLevel = 'HIGH' | 'MEDIUM' | 'LOW';
 export type AnalysisStatus = 'DRAFT' | 'IN_REVIEW' | 'READY';
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ShareScope = 'FULL' | 'ANALYSIS' | 'QUESTIONS' | 'SCOPE';
+export type BriefSyncStatus = 'SYNCED' | 'OUT_OF_DATE' | 'MANUAL_OVERRIDE' | 'FAILED';
 
 export interface User {
   id: string;
@@ -81,8 +82,23 @@ export interface Analysis {
   dependencyAnalysis: DependencyImpactItem[];
   summaryNotes?: string;
   finalBrief?: string;
+  briefSourceVersion?: number;
+  briefSyncedVersion?: number;
+  briefSourceHash?: string;
+  briefManualOverride?: boolean;
+  briefLastSyncedAt?: string | null;
+  briefSyncStatus?: BriefSyncStatus;
+  briefLastError?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface BriefSyncResult {
+  updated: boolean;
+  reason: 'SYNCED' | 'UNCHANGED' | 'MANUAL_OVERRIDE' | 'STALE_WRITE_IGNORED' | 'FAILED' | 'NOT_FOUND';
+  status: BriefSyncStatus;
+  error?: string;
+  analysis?: Analysis;
 }
 
 export interface AnalysisSummary {

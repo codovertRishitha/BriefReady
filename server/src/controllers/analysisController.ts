@@ -10,6 +10,10 @@ import {
   analyzeRequirements,
   generateQuestionsAndScope,
 } from '../services/ai';
+import {
+  computeBriefSourceHash,
+  trySyncBriefAfterMutation,
+} from '../services/briefSyncService';
 import { ConflictError, ForbiddenError, NotFoundError } from '../utils/errors';
 
 const inFlightAnalyses = new Set<string>();
@@ -103,6 +107,20 @@ export async function createAnalysis(
         analysisId: analysis._id,
       }))
     );
+
+    const initialHash = computeBriefSourceHash({
+      analysis,
+      questions,
+      scopeItems,
+    });
+    analysis.briefSourceVersion = 1;
+    analysis.briefSyncedVersion = 1;
+    analysis.briefSourceHash = initialHash;
+    analysis.briefManualOverride = false;
+    analysis.briefLastSyncedAt = new Date();
+    analysis.briefSyncStatus = 'SYNCED';
+    analysis.briefLastError = '';
+    await analysis.save();
     console.log(
       `[createAnalysis] 8. MongoDB saves completed in ${Date.now() - tDb}ms (total ${Date.now() - t0}ms)`
     );
@@ -267,13 +285,52 @@ export async function updateAnalysis(
       'dependencyAnalysis',
     ] as const;
 
+    const sourceFields = [
+      'projectTitle',
+      'originalRequest',
+      'confirmedRequirements',
+      'unclearRequirements',
+      'missingInformation',
+      'ambiguityAnalysis',
+      'assumptionAnalysis',
+      'dependencyAnalysis',
+    ] as const;
+
+    let sourceChanged = false;
     for (const field of allowedFields) {
       if (req.body[field] !== undefined) {
         (analysis as unknown as Record<string, unknown>)[field] = req.body[field];
+        if ((sourceFields as readonly string[]).includes(field)) {
+          sourceChanged = true;
+        }
+      }
+    }
+
+    if (req.body.finalBrief !== undefined) {
+      const manualOverride =
+        typeof req.body.briefManualOverride === 'boolean'
+          ? req.body.briefManualOverride
+          : true;
+      analysis.briefManualOverride = manualOverride;
+      analysis.briefSyncStatus = manualOverride ? 'MANUAL_OVERRIDE' : 'SYNCED';
+      analysis.briefLastError = '';
+      if (!manualOverride) {
+        analysis.briefLastSyncedAt = new Date();
       }
     }
 
     await analysis.save();
+
+    if (sourceChanged && req.body.finalBrief === undefined) {
+      const syncResult = await trySyncBriefAfterMutation(String(analysis._id));
+      if (syncResult.analysis) {
+        res.json({
+          success: true,
+          data: syncResult.analysis,
+        });
+        return;
+      }
+    }
 
     res.json({
       success: true,

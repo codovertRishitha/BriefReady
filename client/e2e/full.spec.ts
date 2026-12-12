@@ -31,12 +31,16 @@ test.describe('Full Regression E2E Suite', () => {
     await page.getByRole('button', { name: /analyze request/i }).click();
     await expect(page).toHaveURL(/\/analyses\/[^/]+\/requirements/);
 
-    // Go to Clarification & Scope, regenerate & save brief
+    // Go to Clarification & Scope
     await page.getByRole('link', { name: 'Clarification & Scope', exact: true }).click();
     await expect(page).toHaveURL(/\/analyses\/[^/]+\/clarification/);
 
-    await page.getByRole('button', { name: /regenerate brief/i }).click();
-    await page.getByRole('button', { name: /save brief/i }).click();
+    // Resolve first clarification question and verify automatic brief sync persists on reload
+    await page.getByRole('button', { name: /mark resolved/i }).first().click();
+    const briefEditor = page.getByLabel('Editable final project brief');
+    await expect(briefEditor).toHaveValue(/\*\(Resolved\)\*/);
+    await page.reload();
+    await expect(page.getByLabel('Editable final project brief')).toHaveValue(/\*\(Resolved\)\*/);
 
     // Create scoped share link
     await page.getByRole('button', { name: /share/i }).first().click();

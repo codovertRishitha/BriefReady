@@ -6,6 +6,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./tests/setup.ts'],
     include: ['tests/**/*.test.ts'],
+    fileParallelism: false,
     testTimeout: 15000,
     hookTimeout: 15000,
   },

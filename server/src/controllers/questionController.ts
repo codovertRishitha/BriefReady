@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { Analysis } from '../models/Analysis';
 import { ClarificationQuestion } from '../models/ClarificationQuestion';
+import { trySyncBriefAfterMutation } from '../services/briefSyncService';
 import { ForbiddenError, NotFoundError } from '../utils/errors';
 
 async function verifyAnalysisOwnership(analysisId: string, userId: string): Promise<void> {
@@ -56,6 +57,7 @@ export async function createQuestion(
     });
 
     await Analysis.updateOne({ _id: analysisId }, { $set: { updatedAt: new Date() } });
+    await trySyncBriefAfterMutation(analysisId);
 
     res.status(201).json({
       success: true,
@@ -91,6 +93,7 @@ export async function updateQuestion(
     }
 
     await Analysis.updateOne({ _id: analysisId }, { $set: { updatedAt: new Date() } });
+    await trySyncBriefAfterMutation(analysisId);
 
     res.json({
       success: true,
@@ -126,6 +129,7 @@ export async function deleteQuestion(
     }
 
     await Analysis.updateOne({ _id: analysisId }, { $set: { updatedAt: new Date() } });
+    await trySyncBriefAfterMutation(analysisId);
 
     res.json({
       success: true,
@@ -164,6 +168,7 @@ export async function restoreQuestion(
     }
 
     await Analysis.updateOne({ _id: analysisId }, { $set: { updatedAt: new Date() } });
+    await trySyncBriefAfterMutation(analysisId);
 
     res.json({
       success: true,
@@ -198,6 +203,7 @@ export async function permanentDeleteQuestion(
     }
 
     await Analysis.updateOne({ _id: analysisId }, { $set: { updatedAt: new Date() } });
+    await trySyncBriefAfterMutation(analysisId);
 
     res.json({
       success: true,

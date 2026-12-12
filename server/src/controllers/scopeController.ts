@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { Analysis } from '../models/Analysis';
 import { ScopeItem } from '../models/ScopeItem';
+import { trySyncBriefAfterMutation } from '../services/briefSyncService';
 import { ForbiddenError, NotFoundError } from '../utils/errors';
 
 async function verifyAnalysisOwnership(analysisId: string, userId: string): Promise<void> {
@@ -59,6 +60,7 @@ export async function createScopeItem(
     });
 
     await Analysis.updateOne({ _id: analysisId }, { $set: { updatedAt: new Date() } });
+    await trySyncBriefAfterMutation(analysisId);
 
     res.status(201).json({
       success: true,
@@ -94,6 +96,7 @@ export async function updateScopeItem(
     }
 
     await Analysis.updateOne({ _id: analysisId }, { $set: { updatedAt: new Date() } });
+    await trySyncBriefAfterMutation(analysisId);
 
     res.json({
       success: true,
@@ -128,6 +131,7 @@ export async function bulkUpdateScopeItems(
     });
 
     await Analysis.updateOne({ _id: analysisId }, { $set: { updatedAt: new Date() } });
+    await trySyncBriefAfterMutation(analysisId);
 
     res.json({
       success: true,
@@ -162,6 +166,7 @@ export async function deleteScopeItem(
     }
 
     await Analysis.updateOne({ _id: analysisId }, { $set: { updatedAt: new Date() } });
+    await trySyncBriefAfterMutation(analysisId);
 
     res.json({
       success: true,

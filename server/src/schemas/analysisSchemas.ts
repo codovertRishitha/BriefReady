@@ -15,6 +15,7 @@ export const updateAnalysisSchema = z.object({
   status: z.enum(['DRAFT', 'IN_REVIEW', 'READY']).optional(),
   summaryNotes: z.string().max(10000).optional(),
   finalBrief: z.string().max(50000).optional(),
+  briefManualOverride: z.boolean().optional(),
   confirmedRequirements: z.array(z.any()).optional(),
   unclearRequirements: z.array(z.any()).optional(),
   missingInformation: z.array(z.any()).optional(),
@@ -77,4 +78,8 @@ export const bulkScopeUpdateSchema = z.object({
 export const createShareSchema = z.object({
   scope: z.enum(['FULL', 'ANALYSIS', 'QUESTIONS', 'SCOPE']).default('FULL'),
   expiresInDays: z.number().int().min(1).max(90).optional(),
+});
+
+export const syncBriefSchema = z.object({
+  force: z.boolean().optional().default(false),
 });

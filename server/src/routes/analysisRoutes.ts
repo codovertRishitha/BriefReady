@@ -22,6 +22,7 @@ import {
   getScopeItems,
   updateScopeItem,
 } from '../controllers/scopeController';
+import { syncBrief } from '../controllers/briefController';
 import { createShareLink, revokeShareLink } from '../controllers/shareController';
 import { requireAuth } from '../middleware/auth';
 import { createRateLimiter } from '../middleware/rateLimit';
@@ -32,6 +33,7 @@ import {
   createQuestionSchema,
   createScopeItemSchema,
   createShareSchema,
+  syncBriefSchema,
   updateAnalysisSchema,
   updateQuestionSchema,
   updateScopeItemSchema,
@@ -69,6 +71,9 @@ router.post('/:id/scope', validateBody(createScopeItemSchema), createScopeItem);
 router.patch('/:id/scope', validateBody(updateScopeItemSchema), updateScopeItem);
 router.patch('/:id/scope/bulk', validateBody(bulkScopeUpdateSchema), bulkUpdateScopeItems);
 router.delete('/:id/scope/:itemId', deleteScopeItem);
+
+// Final Brief Synchronization
+router.post('/:id/brief/sync', validateBody(syncBriefSchema), syncBrief);
 
 // Share Links
 router.post('/:id/share', validateBody(createShareSchema), createShareLink);

@@ -42,6 +42,8 @@ const sampleBundle = {
     assumptionAnalysis: [],
     dependencyAnalysis: [],
     finalBrief: '# Project Brief: Storefront Redesign',
+    briefSyncStatus: 'SYNCED',
+    briefManualOverride: false,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   },
@@ -83,11 +85,22 @@ const sampleBundle = {
 };
 
 describe('ClarificationScopePage', () => {
-  it('loads questions, scope, and supports regenerating & saving brief', async () => {
+  it('shows synced badge, regenerates via sync endpoint, and protects manual edits', async () => {
     vi.spyOn(api, 'get').mockResolvedValue(sampleBundle);
+    const postSpy = vi.spyOn(api, 'post').mockResolvedValue({
+      updated: true,
+      reason: 'SYNCED',
+      status: 'SYNCED',
+      analysis: {
+        ...sampleBundle.analysis,
+        finalBrief: '# Project Brief: Storefront Redesign\n\nSynced content',
+      },
+    });
     const patchSpy = vi.spyOn(api, 'patch').mockResolvedValue({
       ...sampleBundle.analysis,
-      finalBrief: 'updated',
+      finalBrief: '# Manual Edit',
+      briefManualOverride: true,
+      briefSyncStatus: 'MANUAL_OVERRIDE',
     });
 
     const user = userEvent.setup();
@@ -104,16 +117,64 @@ describe('ClarificationScopePage', () => {
     await waitFor(() =>
       expect(screen.getByText('Which currencies are supported?')).toBeInTheDocument()
     );
-    expect(screen.getByText('Stripe Checkout Flow')).toBeInTheDocument();
+    expect(screen.getByText('Brief up to date')).toBeInTheDocument();
 
+    // Regenerate calls server brief sync endpoint
     await user.click(screen.getByRole('button', { name: /regenerate brief/i }));
+    await waitFor(() =>
+      expect(postSpy).toHaveBeenCalledWith('/analyses/a1/brief/sync', { force: true })
+    );
+
+    // Manual edit sets manual override protection and saves with flag
+    const editor = screen.getByLabelText(/editable final project brief/i);
+    await user.clear(editor);
+    await user.type(editor, '# Manual Edit');
+    expect(screen.getByText('Manual edits preserved')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /save brief/i }));
 
     await waitFor(() =>
-      expect(patchSpy).toHaveBeenCalledWith(
-        '/analyses/a1',
-        expect.objectContaining({ finalBrief: expect.stringContaining('# Project Brief: Storefront Redesign') })
-      )
+      expect(patchSpy).toHaveBeenCalledWith('/analyses/a1', {
+        finalBrief: '# Manual Edit',
+        briefManualOverride: true,
+      })
     );
+  });
+
+  it('shows failure state and allows retry when brief sync fails', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      ...sampleBundle,
+      analysis: {
+        ...sampleBundle.analysis,
+        briefSyncStatus: 'FAILED',
+        briefLastError: 'Generator timeout',
+      },
+    });
+    const postSpy = vi.spyOn(api, 'post').mockResolvedValue({
+      updated: true,
+      reason: 'SYNCED',
+      status: 'SYNCED',
+      analysis: {
+        ...sampleBundle.analysis,
+        briefSyncStatus: 'SYNCED',
+      },
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/analyses/a1/clarification']}>
+        <ToastProvider>
+          <Routes>
+            <Route path="/analyses/:id/clarification" element={<ClarificationScopePage />} />
+          </Routes>
+        </ToastProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText('Sync failed')).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: /retry sync/i }));
+    await waitFor(() =>
+      expect(postSpy).toHaveBeenCalledWith('/analyses/a1/brief/sync', { force: false })
+    );
+    await waitFor(() => expect(screen.getByText('Brief up to date')).toBeInTheDocument());
   });
 });

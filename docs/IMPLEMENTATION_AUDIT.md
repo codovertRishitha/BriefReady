@@ -413,3 +413,39 @@ flowchart LR
 3. **CI Workflow (`.github/workflows/ci.yml`):**
    - Verified triggers (`push: kavish`, `pull_request: main`, `workflow_dispatch`), read-only `GITHUB_TOKEN`, isolated `mongo:8.0` service container, `TEST_GEMINI_MOCK=true`, concurrency cancellation, no `pull_request_target`, no secrets, and no auto-deploy.
    - Hosted GitHub Actions execution remains unverified until the user pushes `kavish`.
+
+
+---
+
+## 23. Phase 2.1 — Automatic Final Brief Synchronization
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Architecture & Implementation
+- **Reusable Sync Service:** Added `server/src/services/briefSyncService.ts` (`buildCanonicalBriefMarkdown`, `computeBriefSourceHash`, `loadBriefSnapshot`, `synchronizeBriefForAnalysis`, `trySyncBriefAfterMutation`).
+- **Additive Analysis Metadata (`server/src/models/Analysis.ts`):** Added optional fields `briefSourceVersion`, `briefSyncedVersion`, `briefSourceHash`, `briefManualOverride`, `briefLastSyncedAt`, `briefSyncStatus` (`SYNCED | OUT_OF_DATE | MANUAL_OVERRIDE | FAILED`), and `briefLastError`. Existing documents without these fields remain supported.
+- **Trigger Points:**
+  - `questionController.ts`: create, update, soft-delete, restore, permanent delete.
+  - `scopeController.ts`: create, update, bulk update, delete.
+  - `analysisController.ts`: `createAnalysis` initializes sync metadata; `updateAnalysis` marks manual overrides when `finalBrief` is saved directly, and automatically invokes `trySyncBriefAfterMutation` when source fields (including requirements for Phase 2.2) change without `finalBrief`.
+  - New endpoint: `POST /api/analyses/:id/brief/sync` (`briefController.ts`, `{ force?: boolean }`, ownership-enforced).
+- **Concurrency, Deduplication & Failure Safety:**
+  - SHA-256 `briefSourceHash` skips regeneration when source data is unchanged.
+  - Atomic `briefSourceVersion` bump + conditional `briefSyncedVersion <= targetVersion` write prevents older concurrent runs from overwriting newer briefs.
+  - `trySyncBriefAfterMutation` isolates failures so persisted question/scope edits and previous `finalBrief` are never lost.
+- **Manual Brief Protection & UX (`client/src/pages/ClarificationScopePage.tsx`):**
+  - Saving manual edits sets `briefManualOverride: true`; subsequent source edits preserve the manual text and display **Manual edits preserved** with an explicit **Replace with Latest** action (`force: true`).
+  - Debounced refresh (`150ms`) with sequence ref (`syncSeqRef`) batches rapid edits and prevents stale responses from overwriting newer UI state.
+  - Clear status badges: **Synchronizing brief…**, **Brief up to date**, **Manual edits preserved**, **Sync failed** (with **Retry Sync**).
+- **Integration Test Safety Fix:** Set `fileParallelism: false` in `server/vitest.config.ts` so multiple integration test files do not race on the shared `briefready_test` database.
+
+### Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests (`npm.cmd test`) | **Passed** | 7 files, 23 tests (includes `briefSync.test.ts`) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 2 files, 7 tests (includes `briefSync.integration.test.ts`) |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`npm.cmd test`) | **Passed** | 4 files, 6 tests |
+| Playwright `smoke.spec.ts` + `full.spec.ts` | **Passed** | Auto-sync verified on question resolve + full page reload |
