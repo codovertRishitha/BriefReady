@@ -630,3 +630,120 @@ flowchart LR
 | `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
 | `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 6 files, 14 tests |
 | Playwright `e2e/upload.spec.ts` (`AI_PROVIDER=mock`) | **Passed** | 1 passed (22.0s) |
+
+
+---
+
+## 30. Phase 4.2A — Existing AI Architecture and ASI:One Provider Evaluation Audit
+
+**Completed Date:** December 13, 2026  
+**Branch:** `kavish` (audit & planning only; zero live API calls, zero credits consumed, nothing pushed)
+
+### 30.1 Current AI Architecture and Provider Flow
+- **Configuration (`server/src/config/env.ts`):**
+  - `AI_PROVIDER` is `z.enum(['gemini', 'mock']).default('gemini')`.
+  - `superRefine` rejects `NODE_ENV === 'production' && AI_PROVIDER === 'mock'` at startup.
+  - `GEMINI_API_KEY` defaults to `''` and `GEMINI_MODEL` defaults to `'gemini-3.5-flash-lite'`.
+- **Provider Dispatch (`server/src/services/ai/geminiClient.ts`):**
+  - `getActiveAiProvider(): 'gemini' | 'mock'` returns `'mock'` only when `env.AI_PROVIDER === 'mock'` or (`env.NODE_ENV === 'test'` and `process.env.TEST_GEMINI_MOCK === 'true'`). It never silently falls back to mock when Gemini fails or is unconfigured.
+  - `generateStructuredJson<T>({ systemInstruction, userPrompt, temperature })` is the **sole LLM gateway** across the entire backend.
+  - Health endpoint (`GET /api/health` in `server/src/app.ts`) and persisted `Analysis.aiProvider` (`'gemini' | 'mock'` in `server/src/models/Analysis.ts`) expose the active provider.
+
+### 30.2 Complete AI-Powered vs. Deterministic Workflow Inventory
+
+**LLM-Backed Workflows (all route through `generateStructuredJson`):**
+1. **Requirement Extraction & Classification (`analyzeRequirements`)**
+   - **Entry points:** `POST /api/analyses`, `POST /api/analyses/upload` → `analysisController.runAndPersistAnalysis()` → `server/src/services/ai/requirementAnalysisService.ts`.
+   - **Calls:** `1` LLM call per analysis (`temperature: 0.15`).
+   - **Output & Validation:** `aiRequirementResponseSchema` (Zod) + deterministic `verifyEvidenceQuote()` on `confirmedRequirements`, `unclearRequirements`, `ambiguityAnalysis`.
+   - **Errors:** `400 VALIDATION_ERROR` (< 10 chars), `503 AI_NOT_CONFIGURED`, `502 AI_EMPTY_RESPONSE` / `AI_UPSTREAM_ERROR` / `AI_SCHEMA_VALIDATION_ERROR`.
+2. **Clarification Questions, Scope & Initial Brief (`generateQuestionsAndScope`)**
+   - **Entry points:** `POST /api/analyses`, `POST /api/analyses/upload` → `runAndPersistAnalysis()` → `server/src/services/ai/questionsAndScopeService.ts` (also wrapped by `clarificationService.ts` and `scopeSuggestionService.ts`).
+   - **Calls:** `1` LLM call per analysis (`temperature: 0.25`) consuming `originalRequest`, `RequirementAnalysisResult`, and `DependencyImpactItem[]`.
+   - **Output & Validation:** `aiQuestionsAndScopeSchema` (Zod). Enforces `selected: false` on all `optionalRecommendations`.
+3. **Client-Ready Clarification Composer (`composeClarificationDraft`)**
+   - **Entry points:** `POST /api/analyses/:id/clarifications/compose` → `composerController.ts` → `server/src/services/ai/composerService.ts`.
+   - **Calls:** `1` LLM call per draft (`temperature: 0.3`), branched by `channel` (`EMAIL` vs `SLACK`).
+   - **Output & Validation:** `emailDraftSchema` (`subject`, `body`) or `slackDraftSchema` (`body`).
+
+**Deterministic (Non-LLM) Workflows — excluded from LLM benchmark:**
+- `analyzeDependencies` (`dependencyAnalysisService.ts` + `dependencyRules.ts`): clause-level regex/rule engine with negation/conditional certainty tagging.
+- `briefSyncService.ts` (`POST /api/analyses/:id/brief/sync`, `trySyncBriefAfterMutation`): deterministic Markdown builder (`buildCanonicalBriefMarkdown`) + SHA-256 fingerprint (`computeBriefSourceHash`) + optimistic concurrency & `briefManualOverride` guard.
+- `verifyEvidenceQuote` (`requirementAnalysisService.ts`): verbatim / 80%-word-overlap matcher.
+- `documentParserService.ts`: deterministic PDF/DOCX/TXT extraction.
+
+### 30.3 Gemini Implementation Findings
+- **SDK & Model:** `@google/genai@^3.7.0`, default model `gemini-3.5-flash-lite`.
+- **Request Shape:** `ai.models.generateContent({ model, contents: userPrompt, config: { systemInstruction, responseMimeType: 'application/json', temperature } })`.
+- **Portability & Observability Gaps:**
+  - `generateStructuredJson<T>()` discards `response.usageMetadata` (token counts) and request latency.
+  - Relies on Gemini's `responseMimeType: 'application/json'` without passing a JSON Schema object and calls `JSON.parse(text)` directly without stripping Markdown code fences (` ```json ... ``` `).
+  - No explicit SDK request timeout (`AbortController`), retry/backoff on `429`/`5xx`, or rate-limit header handling.
+
+### 30.4 Mock Provider Findings
+- `server/src/services/ai/mockProvider.ts` implements deterministic, input-aware generators for all 3 LLM workflows (`buildDeterministicRequirementAnalysis`, `buildDeterministicQuestionsAndScope`, `buildDeterministicComposerDraft`), dispatched by prompt markers (`<CLARIFICATION_COMPOSER>`, `VALIDATED_REQUIREMENT_ANALYSIS`, or default).
+- Extracts verbatim quotes from `<CLIENT_REQUEST>` so `verifyEvidenceQuote()` passes honestly without fabricating quotes.
+- Must remain unchanged for offline local dev (`AI_PROVIDER=mock`) and CI/E2E (`NODE_ENV=test && TEST_GEMINI_MOCK=true`).
+
+### 30.5 ASI:One API Compatibility Findings (Verified December 13, 2026)
+- **Official Docs:** `https://docs.asi1.ai` (Chat Completions, Structured Outputs, Models & Pricing, Token Usage).
+- **Endpoint & Auth:** `POST https://api.asi1.ai/v1/chat/completions`, `Authorization: Bearer $ASI_ONE_API_KEY` (compatible with OpenAI SDK `baseURL: 'https://api.asi1.ai/v1'`).
+- **Models & Working Context Windows:**
+  - `asi1-mini` (~160,000 tokens): speed-optimized, low latency.
+  - `asi1` (~300,000 tokens): adaptive default balancing reasoning depth, speed, and cost.
+  - `asi1-ultra` (~800,000 tokens): deep-thinking mode for heavy/complex synthesis.
+- **Published Pricing (USD per 1M tokens):**
+  - `asi1-mini`: `$0.18` input / `$0.018` cached input / `$0.45` output.
+  - `asi1`: `$0.50` input / `$0.05` cached input / `$1.90` output.
+  - `asi1-ultra`: `$1.26` input / `$0.126` cached input / `$3.96` output.
+  - Reasoning tokens are billed at the model's output rate.
+- **Structured Output & Parameters:**
+  - Supports `response_format: { type: 'json_schema', json_schema: { name, strict: true, schema } }` on `/v1/chat/completions`; strict mode requires `additionalProperties: false` on every object and all keys listed in `required` (optional fields use `["string", "null"]`).
+  - `temperature` range `0`–`2` (defaults: `1.0` for `asi1`/`asi1-mini`, `0.7` for `asi1-ultra`).
+- **Token Usage & Reasoning Caveats:**
+  - Chat Completions returns `usage.prompt_tokens`, `usage.completion_tokens`, `usage.total_tokens`, `usage.prompt_tokens_details.cached_tokens`, and `usage.completion_tokens_details.reasoning_tokens` (subset of `completion_tokens`).
+  - On `asi1` and `asi1-ultra`, if reasoning exhausts `max_tokens` before producing a final answer, ASI:One automatically retries up to `32,768` tokens and bills **all** generated tokens across attempts.
+- **HTTP Error Codes:** `401` (invalid/missing key), `402` (billing/credit limit reached), `429` (RPM/TPM rate limit; use `Retry-After` / exponential backoff).
+- **Account-Level Facts Still Requiring Verification:** Exact RPM/TPM tier limits on the user's account, whether displayed included credits apply to API calls, and whether `asi1-mini`/`asi1`/`asi1-ultra` honor `temperature <= 0.3` identically with `json_schema` strict mode.
+
+### 30.6 Existing Test Coverage & Gaps
+- **Covered:** 11 server unit files (43 tests incl. `aiProvider.test.ts`, `composer.test.ts`, `verifyEvidenceQuote.test.ts`, `dependencyAnalysis.test.ts`), 5 server integration files (16 tests), 6 client unit/RTL files (14 tests), 3 Playwright E2E specs — all offline/mocked.
+- **Gaps:** No OpenAI-compatible/ASI:One adapter tests, no `usage`/latency telemetry tests, no fenced-JSON parsing resilience tests, and no live cross-provider quality/cost harness.
+
+### 30.7 Proposed Synthetic Benchmark Matrix (Phase 4.2C)
+- **Models Compared:** Gemini (`gemini-3.5-flash-lite`) vs. ASI:One `asi1-mini`, `asi1`, `asi1-ultra`.
+- **8 Synthetic Scenarios (all 3 LLM workflows):**
+  1. `S1-clear-ecommerce`: Well-defined store spec (catalog, cart, Stripe). Tests precision without inventing ambiguities.
+  2. `S2-incomplete-clinic`: Booking portal missing auth, HIPAA/privacy, notifications, and cancellation rules.
+  3. `S3-vague-saas`: Subjective terms ("modern", "blazing fast", "intuitive", "scalable") for `SUBJECTIVE_TERM` & evidence quoting.
+  4. `S4-contradictory-mvp`: Conflicting statements ("launch in 2 weeks with zero budget" vs "custom ML + native iOS/Android + SSO"; "no login needed" vs "role-based admin dashboard").
+  5. `S5-hidden-assumptions`: Unspecified payment gateway, hosting, mobile targets, and data retention to verify assumption restraint.
+  6. `S6-interdependent-tech`: Multi-tenant RBAC + webhooks + PDF/DOCX export + audit logs exercising downstream dependency & scope linkage.
+  7. `S7-lengthy-enterprise`: ~6,000-char multi-section brief testing context retention, latency, and token cost.
+  8. `S8-composer-email-slack`: Unresolved `HIGH`/`MEDIUM` questions drafted for both `EMAIL` and `SLACK` channels.
+
+### 30.8 Quality-Scoring Methodology (Human-Reviewable Rubric)
+- **Functional Correctness (Pass/Fail per call):** HTTP 200, valid JSON parse, Zod schema pass, zero unhandled `502`s, `verifyEvidenceQuote` pass rate (`>= 85%` target).
+- **Semantic Quality (0–2 scale per dimension, human-scored blind across models):**
+  1. Requirement coverage (no missed explicit features).
+  2. Classification accuracy (`CONFIRMED` vs `UNCLEAR` vs `MISSING` without over-promoting vague wishes).
+  3. Evidence grounding (verbatim quotes, zero fabricated evidence).
+  4. Ambiguity & contradiction detection.
+  5. Assumption restraint ("never turn an assumption into a project commitment").
+  6. Clarification question relevance & actionability.
+  7. Scope feasibility & strict separation of `optionalRecommendations` (`selected: false`).
+  8. Composer tone, brevity, and zero invented recipients/answers.
+
+### 30.9 Token, Latency, and Cost Measurement Methodology
+- Add an opt-in metadata wrapper (`generateStructuredJsonWithMetadata`) capturing wall-clock `latencyMs`, `model`, `promptTokens`, `completionTokens`, `reasoningTokens`, `cachedTokens`, `totalTokens`, and `attempts` (retries).
+- Execute **3 repetitions** per `(model, scenario, workflow)` with identical prompts and `temperature` (`0.15` / `0.25` / `0.3`); aggregate **median**, **p95 latency**, **mean tokens**, **USD cost per request & per full 2-call analysis** (using published rates), and **failure/retry rate**.
+
+### 30.10 Integration Risks & Recommended Implementation Design (Phase 4.2B)
+- **MongoDB Schema Constraint:** `Analysis.ts` enforces `aiProvider: { enum: ['gemini', 'mock'] }`. To honor the constraint against modifying MongoDB schemas during evaluation, Phase 4.2B should keep `generateStructuredJson` backward-compatible, introduce `server/src/services/ai/asiOneProvider.ts` (using `fetch` or `openai` SDK against `https://api.asi1.ai/v1/chat/completions`), and keep `Analysis` persistence unchanged (or map benchmark-runner telemetry externally in JSON/CSV artifacts without altering Mongoose schemas).
+- **JSON Fence & Strict Schema Risk:** Strip Markdown code fences before `JSON.parse` and evaluate `json_object` vs strict `json_schema` (noting ASI:One's `additionalProperties: false` + all-`required` rule vs Zod's `.nullish()` transforms).
+- **Timeout & Retry Risk:** Wrap `fetch` in an `AbortController` timeout (e.g., `45s`–`60s`, higher for `asi1-ultra` deep thinking) and bounded exponential backoff on `429`/`502`/`503` (respecting `Retry-After`), **never** silently falling back to `mock`.
+
+### 30.11 Explicit Prerequisites for Phase 4.2B and 4.2C
+1. User review and explicit approval of this Phase 4.2A audit and design.
+2. Explicit user-authorized maximum spending cap before any live API call.
+3. One minimal 1-call credit-accounting verification check on ASI:One before running the full Phase 4.2C benchmark.
