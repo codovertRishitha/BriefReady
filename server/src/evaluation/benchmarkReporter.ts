@@ -23,6 +23,8 @@ export interface AggregatedRow {
   executions: number;
   successCount: number;
   failureCount: number;
+  blockedCount: number;
+  httpAttempts: number;
   schemaValidRate: number;
   evidenceVerificationRate: number | null;
   medianLatencyMs: number;
@@ -101,8 +103,10 @@ function aggregateGroup(records: BenchmarkExecutionRecord[], scenarioIdLabel: st
     workflow: first.workflow,
     scenarioId: scenarioIdLabel,
     executions: records.length,
-    successCount: records.filter((r) => r.ok).length,
-    failureCount: records.filter((r) => !r.ok).length,
+    successCount: records.filter((r) => r.status === 'SUCCESS').length,
+    failureCount: records.filter((r) => r.status === 'FAILED').length,
+    blockedCount: records.filter((r) => r.status === 'BLOCKED_PREREQUISITE_FAILED').length,
+    httpAttempts: records.reduce((acc, r) => acc + r.httpAttempts, 0),
     schemaValidRate: Number((schemaValidCount / records.length).toFixed(4)),
     evidenceVerificationRate: evTotal > 0 ? Number((evVerified / evTotal).toFixed(4)) : null,
     medianLatencyMs: median(latencies),
@@ -151,6 +155,8 @@ export function formatCsvSummary(records: BenchmarkExecutionRecord[]): string {
     'executions',
     'successCount',
     'failureCount',
+    'blockedCount',
+    'httpAttempts',
     'schemaValidRate',
     'evidenceVerificationRate',
     'medianLatencyMs',
@@ -177,6 +183,8 @@ export function formatCsvSummary(records: BenchmarkExecutionRecord[]): string {
         row.executions,
         row.successCount,
         row.failureCount,
+        row.blockedCount,
+        row.httpAttempts,
         row.schemaValidRate,
         row.evidenceVerificationRate ?? '',
         row.medianLatencyMs,
@@ -214,29 +222,38 @@ export function formatMarkdownSummary(summary: BenchmarkRunSummary): string {
     `- **Repetitions per (Model, Scenario, Workflow):** ${summary.repetitions}`,
     `- **Started At:** ${summary.startedAt}`,
     `- **Completed At:** ${summary.completedAt}`,
-    `- **Total Executions:** ${summary.totalExecutions} (${summary.successCount} succeeded, ${summary.failureCount} failed)`,
+    `- **Planned Logical Executions:** ${summary.plannedLogicalExecutions}`,
+    `- **Executed Logical Count:** ${summary.executedLogicalCount}`,
+    `- **Actual HTTP Attempts:** ${summary.actualHttpAttempts}`,
+    `- **Outcome Breakdown:** ${summary.successCount} succeeded, ${summary.failureCount} failed, ${summary.blockedCount} blocked (prerequisite failed), ${summary.skippedCount} skipped`,
+    ...(summary.stoppedEarlyReason ? [`- **Stopped Early Reason:** ${summary.stoppedEarlyReason}`] : []),
+    '',
+    '## Provider Accounting & Budget Summary',
+    `- **ASI:One Budget:** max=${summary.asiBudget.maxBudgetUsd !== null ? `$${summary.asiBudget.maxBudgetUsd.toFixed(4)}` : 'None (mock)'}, cumulativeEst=$${summary.asiBudget.cumulativeEstimatedCostUsd.toFixed(6)}, remaining=${summary.asiBudget.remainingBudgetUsd !== null ? `$${summary.asiBudget.remainingBudgetUsd.toFixed(6)}` : 'N/A'}, missingUsage=${summary.asiBudget.missingUsageEncountered}`,
+    ...(summary.asiBudget.stopReason ? [`- **ASI:One Budget Stop Reason:** ${summary.asiBudget.stopReason}`] : []),
+    `- **Gemini Usage (Separate):** requests=${summary.geminiUsage.executedRequests}, promptTokens=${summary.geminiUsage.promptTokens}, completionTokens=${summary.geminiUsage.completionTokens}, reasoningTokens=${summary.geminiUsage.reasoningTokens}, totalTokens=${summary.geminiUsage.totalTokens}, costStatus=${summary.geminiUsage.costStatus}`,
     '',
     '## Aggregated Summary by Model & Workflow',
-    '| Provider | Model | Workflow | Execs | Success | Schema Valid | Evidence Rate | Median Latency (ms) | Range (ms) | Total Tokens | Reasoning Tokens | Est. Cost (USD) | Retries | Errors |',
-    '|---|---|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---|',
+    '| Provider | Model | Workflow | Execs | Success | Failed | Blocked | HTTP Attempts | Schema Valid | Evidence Rate | Median Latency (ms) | Range (ms) | Total Tokens | Reasoning Tokens | Est. Cost (USD) | Retries | Errors |',
+    '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---|',
   ];
 
   for (const r of modelWorkflowRows) {
     lines.push(
-      `| ${r.provider} | \`${r.model}\` | ${r.workflow} | ${r.executions} | ${r.successCount}/${r.executions} | ${(r.schemaValidRate * 100).toFixed(0)}% | ${r.evidenceVerificationRate !== null ? `${(r.evidenceVerificationRate * 100).toFixed(1)}%` : 'N/A'} | ${r.medianLatencyMs} | ${r.minLatencyMs}–${r.maxLatencyMs} | ${r.totalTokens} | ${r.reasoningTokens} | ${r.estimatedCostUsd !== null ? `$${r.estimatedCostUsd.toFixed(6)}` : 'Unavailable'} | ${r.retryCount} | ${r.errorCategories} |`
+      `| ${r.provider} | \`${r.model}\` | ${r.workflow} | ${r.executions} | ${r.successCount} | ${r.failureCount} | ${r.blockedCount} | ${r.httpAttempts} | ${(r.schemaValidRate * 100).toFixed(0)}% | ${r.evidenceVerificationRate !== null ? `${(r.evidenceVerificationRate * 100).toFixed(1)}%` : 'N/A'} | ${r.medianLatencyMs} | ${r.minLatencyMs}–${r.maxLatencyMs} | ${r.totalTokens} | ${r.reasoningTokens} | ${r.estimatedCostUsd !== null ? `$${r.estimatedCostUsd.toFixed(6)}` : 'Unavailable'} | ${r.retryCount} | ${r.errorCategories} |`
     );
   }
 
   lines.push(
     '',
     '## Breakdown by Scenario',
-    '| Provider | Model | Workflow | Scenario | Success | Schema Valid | Evidence Rate | Median Latency (ms) | Total Tokens | Est. Cost (USD) | Errors |',
-    '|---|---|---|---|---:|---:|---:|---:|---:|---:|---|'
+    '| Provider | Model | Workflow | Scenario | Success | Failed | Blocked | HTTP Attempts | Schema Valid | Evidence Rate | Median Latency (ms) | Total Tokens | Est. Cost (USD) | Errors |',
+    '|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|'
   );
 
   for (const r of detailedRows) {
     lines.push(
-      `| ${r.provider} | \`${r.model}\` | ${r.workflow} | ${r.scenarioId} | ${r.successCount}/${r.executions} | ${(r.schemaValidRate * 100).toFixed(0)}% | ${r.evidenceVerificationRate !== null ? `${(r.evidenceVerificationRate * 100).toFixed(1)}%` : 'N/A'} | ${r.medianLatencyMs} | ${r.totalTokens} | ${r.estimatedCostUsd !== null ? `$${r.estimatedCostUsd.toFixed(6)}` : 'Unavailable'} | ${r.errorCategories} |`
+      `| ${r.provider} | \`${r.model}\` | ${r.workflow} | ${r.scenarioId} | ${r.successCount} | ${r.failureCount} | ${r.blockedCount} | ${r.httpAttempts} | ${(r.schemaValidRate * 100).toFixed(0)}% | ${r.evidenceVerificationRate !== null ? `${(r.evidenceVerificationRate * 100).toFixed(1)}%` : 'N/A'} | ${r.medianLatencyMs} | ${r.totalTokens} | ${r.estimatedCostUsd !== null ? `$${r.estimatedCostUsd.toFixed(6)}` : 'Unavailable'} | ${r.errorCategories} |`
     );
   }
 

@@ -57,7 +57,16 @@ export type ErrorCategory =
   | 'EMPTY_RESPONSE'
   | 'MALFORMED_JSON'
   | 'SCHEMA_VALIDATION'
+  | 'HTTP_ATTEMPT_LIMIT_REACHED'
+  | 'PREREQUISITE_FAILED'
+  | 'BUDGET_EXCEEDED'
+  | 'LOGICAL_LIMIT_REACHED'
   | 'UNKNOWN';
+
+export interface HttpAttemptGuard {
+  canAttempt: () => boolean;
+  recordAttempt: () => void;
+}
 
 export interface AsiOneRequestOptions<T> {
   model: AsiOneModel;
@@ -71,6 +80,7 @@ export interface AsiOneRequestOptions<T> {
   maxRetries?: number;
   apiKey?: string;
   responseFormatMode?: 'json_schema' | 'json_object';
+  httpAttemptGuard?: HttpAttemptGuard;
   fetchFn?: typeof fetch;
   sleepFn?: (ms: number) => Promise<void>;
 }
@@ -83,6 +93,7 @@ export interface AsiOneExecutionResult<T> {
   rawText?: string;
   latencyMs: number;
   retryCount: number;
+  httpAttempts: number;
   httpStatus: number | null;
   errorCategory: ErrorCategory | null;
   errorMessage: string | null;
@@ -217,6 +228,7 @@ export async function callAsiOneStructured<T>(
       model: options.model,
       latencyMs: Date.now() - startMs,
       retryCount: 0,
+      httpAttempts: 0,
       httpStatus: 503,
       errorCategory: 'MISSING_API_KEY',
       errorMessage:
@@ -253,11 +265,37 @@ export async function callAsiOneStructured<T>(
   }
 
   let retryCount = 0;
+  let httpAttempts = 0;
   let lastHttpStatus: number | null = null;
   let lastCategory: ErrorCategory = 'UNKNOWN';
   let lastMessage = 'ASI:One request failed.';
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    if (options.httpAttemptGuard && !options.httpAttemptGuard.canAttempt()) {
+      return {
+        ok: false,
+        provider: 'asi1',
+        model: options.model,
+        latencyMs: Date.now() - startMs,
+        retryCount,
+        httpAttempts,
+        httpStatus: lastHttpStatus,
+        errorCategory: 'HTTP_ATTEMPT_LIMIT_REACHED',
+        errorMessage:
+          attempt === 0
+            ? 'Blocked before outbound request: maxHttpAttempts limit reached.'
+            : `Blocked before retry ${attempt}: maxHttpAttempts limit reached (${lastMessage}).`,
+        jsonParsed: false,
+        schemaValid: false,
+        usage: null,
+        estimatedCostUsd: null,
+        costStatus: 'UNAVAILABLE',
+      };
+    }
+
+    options.httpAttemptGuard?.recordAttempt();
+    httpAttempts += 1;
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -282,6 +320,24 @@ export async function callAsiOneStructured<T>(
         lastMessage = `ASI:One HTTP ${response.status} (${lastCategory})${safeErrBody ? `: ${safeErrBody}` : ''}`;
 
         if (isRetryableStatus(response.status) && attempt < maxRetries) {
+          if (options.httpAttemptGuard && !options.httpAttemptGuard.canAttempt()) {
+            return {
+              ok: false,
+              provider: 'asi1',
+              model: options.model,
+              latencyMs: Date.now() - startMs,
+              retryCount,
+              httpAttempts,
+              httpStatus: lastHttpStatus,
+              errorCategory: 'HTTP_ATTEMPT_LIMIT_REACHED',
+              errorMessage: `Retry blocked by maxHttpAttempts limit after ${lastMessage}`,
+              jsonParsed: false,
+              schemaValid: false,
+              usage: null,
+              estimatedCostUsd: null,
+              costStatus: 'UNAVAILABLE',
+            };
+          }
           retryCount += 1;
           const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
           const backoffMs =
@@ -297,6 +353,7 @@ export async function callAsiOneStructured<T>(
           model: options.model,
           latencyMs: Date.now() - startMs,
           retryCount,
+          httpAttempts,
           httpStatus: lastHttpStatus,
           errorCategory: lastCategory,
           errorMessage: lastMessage,
@@ -324,6 +381,7 @@ export async function callAsiOneStructured<T>(
           model: options.model,
           latencyMs: Date.now() - startMs,
           retryCount,
+          httpAttempts,
           httpStatus: lastHttpStatus,
           errorCategory: 'EMPTY_RESPONSE',
           errorMessage: 'ASI:One returned an empty completion content.',
@@ -346,6 +404,7 @@ export async function callAsiOneStructured<T>(
           rawText,
           latencyMs: Date.now() - startMs,
           retryCount,
+          httpAttempts,
           httpStatus: lastHttpStatus,
           errorCategory: 'MALFORMED_JSON',
           errorMessage: 'ASI:One returned malformed JSON.',
@@ -366,6 +425,7 @@ export async function callAsiOneStructured<T>(
           rawText,
           latencyMs: Date.now() - startMs,
           retryCount,
+          httpAttempts,
           httpStatus: lastHttpStatus,
           errorCategory: 'SCHEMA_VALIDATION',
           errorMessage: `Zod validation failed: ${JSON.stringify(validated.error.flatten().fieldErrors)}`,
@@ -385,6 +445,7 @@ export async function callAsiOneStructured<T>(
         rawText,
         latencyMs: Date.now() - startMs,
         retryCount,
+        httpAttempts,
         httpStatus: lastHttpStatus,
         errorCategory: null,
         errorMessage: null,
@@ -405,6 +466,24 @@ export async function callAsiOneStructured<T>(
       );
 
       if (attempt < maxRetries) {
+        if (options.httpAttemptGuard && !options.httpAttemptGuard.canAttempt()) {
+          return {
+            ok: false,
+            provider: 'asi1',
+            model: options.model,
+            latencyMs: Date.now() - startMs,
+            retryCount,
+            httpAttempts,
+            httpStatus: lastHttpStatus,
+            errorCategory: 'HTTP_ATTEMPT_LIMIT_REACHED',
+            errorMessage: `Retry blocked by maxHttpAttempts limit after ${lastMessage}`,
+            jsonParsed: false,
+            schemaValid: false,
+            usage: null,
+            estimatedCostUsd: null,
+            costStatus: 'UNAVAILABLE',
+          };
+        }
         retryCount += 1;
         const backoffMs = Math.min(1000 * Math.pow(2, attempt) + Math.floor(Math.random() * 250), 15_000);
         await sleepImpl(backoffMs);
@@ -417,6 +496,7 @@ export async function callAsiOneStructured<T>(
         model: options.model,
         latencyMs: Date.now() - startMs,
         retryCount,
+        httpAttempts,
         httpStatus: lastHttpStatus,
         errorCategory: lastCategory,
         errorMessage: lastMessage,
@@ -435,6 +515,7 @@ export async function callAsiOneStructured<T>(
     model: options.model,
     latencyMs: Date.now() - startMs,
     retryCount,
+    httpAttempts,
     httpStatus: lastHttpStatus,
     errorCategory: lastCategory,
     errorMessage: lastMessage,

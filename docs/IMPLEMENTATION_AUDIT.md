@@ -792,3 +792,60 @@ flowchart LR
 ### 31.4 Known Limitations & Confirmations
 - **Limitations:** `zodToAsiStrictJsonSchema` does not support `ZodRecord` or `ZodIntersection`; Gemini cost estimation in `benchmarkRunner.ts` records `costStatus: 'UNAVAILABLE'` (token counts are captured via `usageMetadata`, while Gemini pricing is not hardcoded); `asi1`/`asi1-ultra` internal reasoning-retry token overhead is only observable via total `completion_tokens` / `reasoning_tokens` returned by the API.
 - **Confirmations:** Zero live API calls were made, zero ASI:One credits were consumed, Gemini and mock providers remain intact, ASI:One remains evaluation-only, MongoDB schemas are unchanged, and no remote was pushed.
+
+
+---
+
+## 32. Phase 4.2B.1 — Live Evaluation Safety and Production-Flow Fidelity
+
+**Completed Date:** December 13, 2026  
+**Branch:** `kavish` (mocked tests only; zero live API requests, zero credits consumed, nothing pushed)
+
+### 32.1 CLI Selection, Preflight & Request Limits (`server/src/evaluation/runBenchmarkCli.ts`, `benchmarkRunner.ts`)
+- Added `"benchmark": "tsx src/evaluation/runBenchmarkCli.ts"` in `server/package.json`.
+- **Filters (validated strictly before execution):** `--models=<csv>`, `--scenarios=<csv>`, `--workflows=<csv>` (`REQUIREMENT_ANALYSIS`, `QUESTIONS_AND_SCOPE`, `COMPOSER_EMAIL`, `COMPOSER_SLACK`), `--reps=<int>`. Unknown values fail fast.
+- **Request Limits:**
+  - `--max-requests=<int>` caps **logical executions** (checked before starting each execution).
+  - `--max-http-attempts=<int>` caps **actual outbound HTTP attempts including retries** via `HttpAttemptGuard` passed into `callAsiOneStructured()` and `callGeminiEvaluation()`. Blocked retries are never counted as HTTP attempts and fail with `HTTP_ATTEMPT_LIMIT_REACHED`.
+- **Preflight (`--dry-run`):** Computes and prints selected providers/models, scenarios, workflows, repetitions, `plannedLogicalExecutions`, `maxPossibleHttpAttempts`, applicable limits, and prerequisite dependencies without network requests.
+
+### 32.2 Separate Provider Authorization & Cumulative Budget Guard
+- **ASI:One Live Authorization:** Requires `--mode=live`, `--confirm-asi-spend` (or legacy alias `--confirm-spend`, which never authorizes Gemini), and an explicit positive `--max-asi-budget-usd=<amount>` (no hardcoded default).
+- **Gemini Live Authorization:** Requires `--confirm-gemini-spend` separately. Mixed runs require both confirmations.
+- **Cumulative ASI:One Budget Guard (`benchmarkRunner.ts`):**
+  - Tracks cumulative `estimatedCostUsd` across all selected ASI:One models (`asi1-mini`, `asi1`, `asi1-ultra`) without resetting between models, and includes billable usage from failed attempts when returned.
+  - Performs a conservative pre-request reservation (`estimateAsiReservationUsd`) before each ASI:One execution and stops cleanly if `reservation > remainingBudget`.
+  - **Missing Usage Metadata Policy:** If an ASI:One request succeeds (or returns HTTP 200) without usable billing metadata, `missingUsageEncountered` is flagged and subsequent ASI:One requests are halted conservatively.
+  - **Best-Effort Stop-Loss Limitation:** Because actual token counts are unknown pre-request and `asi1`/`asi1-ultra` can perform provider-side reasoning retries up to `32,768` tokens (billing all generated tokens across attempts), this guard is a **best-effort stop-loss**, not a mathematically guaranteed hard financial ceiling. A provider-side account spending limit is required for a true financial ceiling.
+  - **Gemini Accounting:** Tracked separately in `geminiUsage` (`executedRequests`, `promptTokens`, `completionTokens`, `reasoningTokens`, `totalTokens`, `costStatus: 'UNAVAILABLE'`) and never mixed into the ASI:One budget.
+
+### 32.3 Production-Flow Fidelity (`BLOCKED_PREREQUISITE_FAILED`)
+- Removed the empty `RequirementAnalysisResult` fallback when `REQUIREMENT_ANALYSIS` fails.
+- Each repetition (`1..repetitions`) tracks its own `REQUIREMENT_ANALYSIS` outcome independently. If `REQUIREMENT_ANALYSIS` fails in repetition `r`, `QUESTIONS_AND_SCOPE` in repetition `r` is **not** sent to any provider (`httpAttempts: 0`) and is recorded as `status: 'BLOCKED_PREREQUISITE_FAILED'` referencing `blockedByExecutionId`.
+- Aggregate CSV and Markdown reports (`benchmarkReporter.ts`) distinguish `successCount`, `failureCount`, `blockedCount`, `skippedCount`, `plannedLogicalExecutions`, `executedLogicalCount`, and `actualHttpAttempts`.
+
+### 32.4 Practical Command Examples
+- **Mocked single-request preflight (executed in verification):**
+  ```powershell
+  npm.cmd run benchmark -- --mode=mock --models=asi1-mini --scenarios=S8 --workflows=COMPOSER_EMAIL --reps=1 --dry-run
+  ```
+- **Mocked selected benchmark (executed in verification):**
+  ```powershell
+  npm.cmd run benchmark -- --mode=mock --models=asi1-mini --scenarios=S1,S8 --reps=1
+  ```
+- **Live ASI:One command syntax (example only and not executed):**
+  ```powershell
+  npm.cmd run benchmark -- --mode=live --confirm-asi-spend --max-asi-budget-usd=<CAP> --models=asi1-mini --scenarios=S8 --workflows=COMPOSER_EMAIL --reps=1
+  ```
+- **Mixed-provider live command syntax (example only and not executed):**
+  ```powershell
+  npm.cmd run benchmark -- --mode=live --confirm-asi-spend --confirm-gemini-spend --max-asi-budget-usd=<CAP> --reps=3 --max-requests=192 --max-http-attempts=480
+  ```
+
+### 32.5 Verification Results (Phase 4.2B.1)
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests (`--fileParallelism=false --testTimeout=30000`) | **Passed** | 13 files, 63 tests (`asiOneAdapter.test.ts`: 13/13, `benchmarkRunner.test.ts`: 7/7) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 5 files, 16 tests |
+| Mocked CLI `--dry-run` & `--scenarios=S1,S8` | **Passed** | 1 planned dry-run; 4/4 mocked executions (`httpAttempts=0`) |

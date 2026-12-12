@@ -291,4 +291,34 @@ describe('ASI:One Evaluation Adapter (Mocked HTTP)', () => {
     expect(invalidRes.schemaValid).toBe(false);
     expect(invalidRes.errorCategory).toBe('SCHEMA_VALIDATION');
   });
+
+  it('blocks retries when httpAttemptGuard is exhausted and does not count blocked retries as HTTP attempts', async () => {
+    let attemptsMade = 0;
+    const maxAttempts = 1;
+    const fetchMock = vi.fn(async () => jsonResponse({ error: 'rate limited' }, 429));
+
+    const res = await callAsiOneStructured({
+      model: 'asi1',
+      systemInstruction: 'sys',
+      userPrompt: 'usr',
+      schema: testSchema,
+      schemaName: 'test_draft',
+      apiKey: 'sk-mock-123456',
+      maxRetries: 2,
+      httpAttemptGuard: {
+        canAttempt: () => attemptsMade < maxAttempts,
+        recordAttempt: () => {
+          attemptsMade += 1;
+        },
+      },
+      fetchFn: fetchMock as unknown as typeof fetch,
+      sleepFn: async () => {},
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(attemptsMade).toBe(1);
+    expect(res.ok).toBe(false);
+    expect(res.httpAttempts).toBe(1);
+    expect(res.errorCategory).toBe('HTTP_ATTEMPT_LIMIT_REACHED');
+  });
 });
