@@ -1,5 +1,58 @@
 import { z } from 'zod';
 
+export const prioritySchema = z.enum(['HIGH', 'MEDIUM', 'LOW']);
+export const requirementClassificationSchema = z.enum(['CONFIRMED', 'UNCLEAR', 'MISSING']);
+
+export const confirmedRequirementSchema = z.object({
+  id: z.string().trim().min(1),
+  title: z.string().trim().min(1).max(300),
+  description: z.string().trim().max(4000).default(''),
+  evidence: z.string().trim().max(4000).default(''),
+  evidenceVerified: z.boolean().optional(),
+  category: z.string().trim().max(100).default('General'),
+  status: z.literal('CONFIRMED').default('CONFIRMED'),
+});
+
+export const unclearRequirementSchema = z.object({
+  id: z.string().trim().min(1),
+  title: z.string().trim().min(1).max(300),
+  originalWording: z.string().trim().max(4000).default(''),
+  evidenceVerified: z.boolean().optional(),
+  whyUnclear: z.string().trim().max(4000).default(''),
+  ambiguityCategory: z.string().trim().max(100).default('General Ambiguity'),
+  unresolvedDetails: z.array(z.string()).default([]),
+  potentialAssumptions: z.array(z.string()).default([]),
+});
+
+export const missingInformationItemSchema = z.object({
+  id: z.string().trim().min(1),
+  decision: z.string().trim().min(1).max(300),
+  whyItMatters: z.string().trim().max(4000).default(''),
+  potentialImpact: z.string().trim().max(4000).default(''),
+  relevantContext: z.string().trim().max(200).default('Project Scope'),
+  priority: prioritySchema.default('MEDIUM'),
+});
+
+export const ambiguityItemSchema = z.object({
+  id: z.string().trim().min(1),
+  kind: z.enum(['AMBIGUITY', 'ASSUMPTION', 'CONFLICT', 'SUBJECTIVE_TERM']),
+  originalText: z.string().trim().max(4000).default(''),
+  evidenceVerified: z.boolean().optional(),
+  explanation: z.string().trim().max(4000).default(''),
+  category: z.string().trim().max(100).default('Scope'),
+  potentialConsequence: z.string().trim().max(4000).default(''),
+  isExplicitlyStated: z.literal(false).default(false),
+});
+
+export const dependencyImpactItemSchema = z.object({
+  id: z.string().trim().min(1),
+  unresolvedDecision: z.string().trim().min(1).max(300),
+  affectedRequirements: z.array(z.string()).default([]),
+  impactExplanation: z.string().trim().max(4000).default(''),
+  severity: prioritySchema.default('MEDIUM'),
+  ruleBasis: z.string().trim().max(500).default(''),
+});
+
 export const createAnalysisSchema = z.object({
   projectTitle: z.string().trim().max(200).optional(),
   originalRequest: z
@@ -16,20 +69,39 @@ export const updateAnalysisSchema = z.object({
   summaryNotes: z.string().max(10000).optional(),
   finalBrief: z.string().max(50000).optional(),
   briefManualOverride: z.boolean().optional(),
-  confirmedRequirements: z.array(z.any()).optional(),
-  unclearRequirements: z.array(z.any()).optional(),
-  missingInformation: z.array(z.any()).optional(),
-  ambiguityAnalysis: z.array(z.any()).optional(),
-  assumptionAnalysis: z.array(z.any()).optional(),
-  dependencyAnalysis: z.array(z.any()).optional(),
+  confirmedRequirements: z.array(confirmedRequirementSchema).optional(),
+  unclearRequirements: z.array(unclearRequirementSchema).optional(),
+  missingInformation: z.array(missingInformationItemSchema).optional(),
+  ambiguityAnalysis: z.array(ambiguityItemSchema).optional(),
+  assumptionAnalysis: z.array(ambiguityItemSchema).optional(),
+  dependencyAnalysis: z.array(dependencyImpactItemSchema).optional(),
 });
+
+export const updateSingleRequirementSchema = z
+  .object({
+    currentClassification: requirementClassificationSchema,
+    targetClassification: requirementClassificationSchema.optional(),
+    title: z.string().trim().min(1, 'Title cannot be empty').max(300).optional(),
+    description: z.string().trim().min(1, 'Description cannot be empty').max(4000).optional(),
+    category: z.string().trim().max(100).optional(),
+    priority: prioritySchema.optional(),
+  })
+  .refine(
+    (data) =>
+      data.targetClassification !== undefined ||
+      data.title !== undefined ||
+      data.description !== undefined ||
+      data.category !== undefined ||
+      data.priority !== undefined,
+    { message: 'At least one field or targetClassification must be provided' }
+  );
 
 export const createQuestionSchema = z.object({
   question: z.string().trim().min(3, 'Question cannot be empty').max(2000),
   category: z.string().trim().max(100).default('General'),
   relatedRequirement: z.string().trim().max(200).default(''),
   whyItMatters: z.string().trim().max(1000).default(''),
-  priority: z.enum(['HIGH', 'MEDIUM', 'LOW']).default('MEDIUM'),
+  priority: prioritySchema.default('MEDIUM'),
 });
 
 export const updateQuestionSchema = z.object({
@@ -38,7 +110,7 @@ export const updateQuestionSchema = z.object({
   category: z.string().trim().max(100).optional(),
   relatedRequirement: z.string().trim().max(200).optional(),
   whyItMatters: z.string().trim().max(1000).optional(),
-  priority: z.enum(['HIGH', 'MEDIUM', 'LOW']).optional(),
+  priority: prioritySchema.optional(),
   resolved: z.boolean().optional(),
   order: z.number().int().min(0).optional(),
 });
@@ -52,7 +124,7 @@ export const createScopeItemSchema = z.object({
   category: z.string().trim().max(100).default('Custom'),
   selected: z.boolean().default(true),
   isOptionalRecommendation: z.boolean().default(false),
-  priority: z.enum(['HIGH', 'MEDIUM', 'LOW']).default('MEDIUM'),
+  priority: prioritySchema.default('MEDIUM'),
 });
 
 export const updateScopeItemSchema = z.object({
@@ -65,7 +137,7 @@ export const updateScopeItemSchema = z.object({
   category: z.string().trim().max(100).optional(),
   selected: z.boolean().optional(),
   isOptionalRecommendation: z.boolean().optional(),
-  priority: z.enum(['HIGH', 'MEDIUM', 'LOW']).optional(),
+  priority: prioritySchema.optional(),
   resolved: z.boolean().optional(),
   order: z.number().int().min(0).optional(),
 });

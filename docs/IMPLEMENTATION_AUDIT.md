@@ -449,3 +449,31 @@ flowchart LR
 | `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
 | `client` unit/RTL tests (`npm.cmd test`) | **Passed** | 4 files, 6 tests |
 | Playwright `smoke.spec.ts` + `full.spec.ts` | **Passed** | Auto-sync verified on question resolve + full page reload |
+
+
+---
+
+## 24. Phase 2.2 — Individual Requirement Editing & Reclassification
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Requirement Data Structure Verified
+- `CONFIRMED` (`confirmedRequirements[]`): `id`, `title`, `description`, `evidence`, `evidenceVerified?`, `category`, `status: 'CONFIRMED'`
+- `UNCLEAR` (`unclearRequirements[]`): `id`, `title`, `originalWording`, `evidenceVerified?`, `whyUnclear`, `ambiguityCategory`, `unresolvedDetails[]`, `potentialAssumptions[]`
+- `MISSING` (`missingInformation[]`): `id`, `decision`, `whyItMatters`, `potentialImpact`, `relevantContext`, `priority` (`HIGH | MEDIUM | LOW`)
+
+### Backend & Frontend Implementation
+- **Strict Zod Validation (`server/src/schemas/analysisSchemas.ts`):** Replaced all `z.array(z.any())` fields in `updateAnalysisSchema` with strict object schemas (`confirmedRequirementSchema`, `unclearRequirementSchema`, `missingInformationItemSchema`, `ambiguityItemSchema`, `dependencyImpactItemSchema`) and added `updateSingleRequirementSchema`.
+- **API Endpoint (`PATCH /api/analyses/:id/requirements/:reqId`):** Added `updateRequirement` (`server/src/controllers/analysisController.ts`) supporting independent text edits and reclassification across `CONFIRMED`, `UNCLEAR`, and `MISSING`. Preserves source quotes and metadata, re-verifies evidence via `verifyEvidenceQuote()` when moving into `CONFIRMED`/`UNCLEAR`, enforces ownership (`403`), calls `markModified()`, and invokes `trySyncBriefAfterMutation()` from Phase 2.1.
+- **Frontend UI (`client/src/pages/RequirementAnalysisPage.tsx`):** Added inline Edit button on every Confirmed, Unclear, and Missing card with editable title, description/rationale, classification selector, priority selector (for `MISSING`), unsaved-changes badge, validation & API error preservation, duplicate-submit guard (`savingReqRef`), and brief sync status badge.
+
+### Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests | **Passed** | 8 files, 26 tests (incl. `requirementSchemas.test.ts`) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 3 files, 10 tests (incl. `requirementEdit.integration.test.ts`) |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests | **Passed** | 5 files, 8 tests (incl. `RequirementAnalysisPage.test.tsx`) |
+| Playwright `full.spec.ts` | **Passed** | 1/1 (`21.6s`) — edit requirement → reload → verify synced final brief |

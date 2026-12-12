@@ -9,7 +9,14 @@ import {
   analyzeDependencies,
   analyzeRequirements,
   generateQuestionsAndScope,
+  verifyEvidenceQuote,
 } from '../services/ai';
+import {
+  ConfirmedRequirement,
+  MissingInformationItem,
+  PriorityLevel,
+  UnclearRequirement,
+} from '../services/ai/types';
 import {
   computeBriefSourceHash,
   trySyncBriefAfterMutation,
@@ -335,6 +342,208 @@ export async function updateAnalysis(
     res.json({
       success: true,
       data: analysis.toJSON(),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+type RequirementClassification = 'CONFIRMED' | 'UNCLEAR' | 'MISSING';
+
+export async function updateRequirement(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const analysis = await getOwnedAnalysisOrThrow(String(req.params.id), req.user!.id);
+    const reqId = String(req.params.reqId).trim();
+    if (!reqId) {
+      throw new NotFoundError('Requirement not found');
+    }
+
+    const {
+      currentClassification,
+      targetClassification,
+      title,
+      description,
+      category,
+      priority,
+    } = req.body as {
+      currentClassification: RequirementClassification;
+      targetClassification?: RequirementClassification;
+      title?: string;
+      description?: string;
+      category?: string;
+      priority?: PriorityLevel;
+    };
+
+    const nextClassification = targetClassification ?? currentClassification;
+
+    const confirmed = Array.isArray(analysis.confirmedRequirements)
+      ? [...analysis.confirmedRequirements]
+      : [];
+    const unclear = Array.isArray(analysis.unclearRequirements)
+      ? [...analysis.unclearRequirements]
+      : [];
+    const missing = Array.isArray(analysis.missingInformation)
+      ? [...analysis.missingInformation]
+      : [];
+
+    let extracted: {
+      id: string;
+      title: string;
+      description: string;
+      quote: string;
+      evidenceVerified?: boolean;
+      category: string;
+      priority: PriorityLevel;
+      unresolvedDetails: string[];
+      potentialAssumptions: string[];
+      potentialImpact: string;
+      raw: Record<string, unknown>;
+    } | null = null;
+
+    if (currentClassification === 'CONFIRMED') {
+      const idx = confirmed.findIndex((item) => item.id === reqId);
+      if (idx === -1) throw new NotFoundError('Requirement not found');
+      const item = confirmed[idx];
+      extracted = {
+        id: item.id,
+        title: title ?? item.title,
+        description: description ?? item.description,
+        quote: item.evidence || '',
+        evidenceVerified: item.evidenceVerified,
+        category: category ?? item.category ?? 'General',
+        priority: priority ?? 'MEDIUM',
+        unresolvedDetails: [],
+        potentialAssumptions: [],
+        potentialImpact: 'May affect architecture or timeline.',
+        raw: item as unknown as Record<string, unknown>,
+      };
+      if (nextClassification === 'CONFIRMED') {
+        confirmed[idx] = {
+          ...item,
+          title: extracted.title,
+          description: extracted.description,
+          category: extracted.category,
+          status: 'CONFIRMED',
+        };
+      } else {
+        confirmed.splice(idx, 1);
+      }
+    } else if (currentClassification === 'UNCLEAR') {
+      const idx = unclear.findIndex((item) => item.id === reqId);
+      if (idx === -1) throw new NotFoundError('Requirement not found');
+      const item = unclear[idx];
+      extracted = {
+        id: item.id,
+        title: title ?? item.title,
+        description: description ?? item.whyUnclear,
+        quote: item.originalWording || '',
+        evidenceVerified: item.evidenceVerified,
+        category: category ?? item.ambiguityCategory ?? 'General Ambiguity',
+        priority: priority ?? 'MEDIUM',
+        unresolvedDetails: Array.isArray(item.unresolvedDetails) ? item.unresolvedDetails : [],
+        potentialAssumptions: Array.isArray(item.potentialAssumptions)
+          ? item.potentialAssumptions
+          : [],
+        potentialImpact: 'Requires clarification before implementation.',
+        raw: item as unknown as Record<string, unknown>,
+      };
+      if (nextClassification === 'UNCLEAR') {
+        unclear[idx] = {
+          ...item,
+          title: extracted.title,
+          whyUnclear: extracted.description,
+          ambiguityCategory: extracted.category,
+        };
+      } else {
+        unclear.splice(idx, 1);
+      }
+    } else {
+      const idx = missing.findIndex((item) => item.id === reqId);
+      if (idx === -1) throw new NotFoundError('Requirement not found');
+      const item = missing[idx];
+      extracted = {
+        id: item.id,
+        title: title ?? item.decision,
+        description: description ?? item.whyItMatters,
+        quote: '',
+        evidenceVerified: undefined,
+        category: category ?? item.relevantContext ?? 'Project Scope',
+        priority: priority ?? item.priority ?? 'MEDIUM',
+        unresolvedDetails: [],
+        potentialAssumptions: [],
+        potentialImpact: item.potentialImpact || 'May affect architecture or timeline.',
+        raw: item as unknown as Record<string, unknown>,
+      };
+      if (nextClassification === 'MISSING') {
+        missing[idx] = {
+          ...item,
+          decision: extracted.title,
+          whyItMatters: extracted.description,
+          relevantContext: extracted.category,
+          priority: extracted.priority,
+        };
+      } else {
+        missing.splice(idx, 1);
+      }
+    }
+
+    if (nextClassification !== currentClassification) {
+      const verified = extracted.quote
+        ? verifyEvidenceQuote(extracted.quote, analysis.originalRequest)
+        : extracted.evidenceVerified;
+
+      if (nextClassification === 'CONFIRMED') {
+        const nextItem: ConfirmedRequirement = {
+          id: extracted.id,
+          title: extracted.title,
+          description: extracted.description,
+          evidence: extracted.quote || 'Reclassified by user',
+          evidenceVerified: extracted.quote ? Boolean(verified) : false,
+          category: extracted.category,
+          status: 'CONFIRMED',
+        };
+        confirmed.push(nextItem);
+      } else if (nextClassification === 'UNCLEAR') {
+        const nextItem: UnclearRequirement = {
+          id: extracted.id,
+          title: extracted.title,
+          originalWording: extracted.quote || 'Reclassified by user',
+          evidenceVerified: extracted.quote ? Boolean(verified) : false,
+          whyUnclear: extracted.description,
+          ambiguityCategory: extracted.category,
+          unresolvedDetails: extracted.unresolvedDetails,
+          potentialAssumptions: extracted.potentialAssumptions,
+        };
+        unclear.push(nextItem);
+      } else {
+        const nextItem: MissingInformationItem = {
+          id: extracted.id,
+          decision: extracted.title,
+          whyItMatters: extracted.description,
+          potentialImpact: extracted.potentialImpact,
+          relevantContext: extracted.category,
+          priority: extracted.priority,
+        };
+        missing.push(nextItem);
+      }
+    }
+
+    analysis.confirmedRequirements = confirmed;
+    analysis.unclearRequirements = unclear;
+    analysis.missingInformation = missing;
+    analysis.markModified('confirmedRequirements');
+    analysis.markModified('unclearRequirements');
+    analysis.markModified('missingInformation');
+    await analysis.save();
+
+    const syncResult = await trySyncBriefAfterMutation(String(analysis._id));
+    res.json({
+      success: true,
+      data: syncResult.analysis ?? analysis.toJSON(),
     });
   } catch (err) {
     next(err);

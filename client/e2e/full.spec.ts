@@ -31,13 +31,24 @@ test.describe('Full Regression E2E Suite', () => {
     await page.getByRole('button', { name: /analyze request/i }).click();
     await expect(page).toHaveURL(/\/analyses\/[^/]+\/requirements/);
 
+    // Edit an existing requirement and verify persistence + brief synchronization
+    await page.getByRole('button', { name: /edit product pages/i }).click();
+    await page.getByLabel('Requirement title').fill('Product Catalog Pages');
+    await page.getByRole('button', { name: /save requirement/i }).click();
+    await expect(page.getByRole('heading', { name: 'Product Catalog Pages' })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Product Catalog Pages' })).toBeVisible();
+
     // Go to Clarification & Scope
     await page.getByRole('link', { name: 'Clarification & Scope', exact: true }).click();
     await expect(page).toHaveURL(/\/analyses\/[^/]+\/clarification/);
 
+    // Verify requirement edit synced into final brief
+    const briefEditor = page.getByLabel('Editable final project brief');
+    await expect(briefEditor).toHaveValue(/\*\*Product Catalog Pages\*\*/);
+
     // Resolve first clarification question and verify automatic brief sync persists on reload
     await page.getByRole('button', { name: /mark resolved/i }).first().click();
-    const briefEditor = page.getByLabel('Editable final project brief');
     await expect(briefEditor).toHaveValue(/\*\(Resolved\)\*/);
     await page.reload();
     await expect(page.getByLabel('Editable final project brief')).toHaveValue(/\*\(Resolved\)\*/);

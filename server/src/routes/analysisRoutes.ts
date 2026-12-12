@@ -6,6 +6,7 @@ import {
   getAnalysis,
   listAnalyses,
   updateAnalysis,
+  updateRequirement,
 } from '../controllers/analysisController';
 import {
   createQuestion,
@@ -37,6 +38,7 @@ import {
   updateAnalysisSchema,
   updateQuestionSchema,
   updateScopeItemSchema,
+  updateSingleRequirementSchema,
 } from '../schemas/analysisSchemas';
 
 const router = Router();
@@ -56,6 +58,13 @@ router.get('/:id', getAnalysis);
 router.patch('/:id', validateBody(updateAnalysisSchema), updateAnalysis);
 router.post('/:id/duplicate', duplicateAnalysis);
 router.delete('/:id', deleteAnalysis);
+
+// Individual Requirement Editing & Reclassification
+router.patch(
+  '/:id/requirements/:reqId',
+  validateBody(updateSingleRequirementSchema),
+  updateRequirement
+);
 
 // Clarification Questions
 router.get('/:id/questions', getQuestions);
