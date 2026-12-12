@@ -378,3 +378,38 @@ flowchart LR
 | `server`: `test:integration` & `docker compose` | **Blocked locally** | Docker Desktop daemon not running (`//./pipe/dockerDesktopLinuxEngine` unavailable); runs in CI `mongo:8.0` container |
 | Playwright E2E (`smoke.spec.ts`, `full.spec.ts`) | **Discovered (`--list` passed); execution blocked locally** | Requires running MongoDB daemon + Chromium install (`npx playwright install chromium`); configured to run in CI |
 | Atlas / Render / Vercel Staging Dashboards | **Awaiting user action** | Requires user dashboard login & personal secret entry |
+
+
+---
+
+## 22. Phase 1.1 — Final Verification & Security Review
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commits only; nothing pushed to `origin` or `upstream`)
+
+### Local Verification Summary
+| Check | Result | Notes |
+|---|---|---|
+| `server`: `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server`: `npm.cmd test` (unit) | **Passed** | 6 files, 21 tests passed (includes new `corsAndCookies.test.ts`) |
+| `server`: `test:integration` (`mongo:8.0`) | **Passed** | 1 file, 3 tests passed against `mongodb://127.0.0.1:27017/briefready_test` |
+| `client`: `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client`: `npm.cmd test` (unit/RTL) | **Passed** | 4 files, 5 tests passed |
+| Playwright `smoke.spec.ts` (`1.50.0`, Chromium) | **Passed** | 1/1 passed against local backend (`TEST_GEMINI_MOCK=true`) + Docker `mongo:8.0` |
+| Playwright `full.spec.ts` (`1.50.0`, Chromium) | **Passed** | 2/2 passed (smoke + full) after fixing strict-mode locators, waiting for share-link revocation confirmation, and closing `ShareModal` before signing out |
+
+### Security Review Findings
+1. **Bearer-Token Fallback (`briefready_token_fallback`) — Severity: Medium:**
+   - Stored in `localStorage` (`client/src/contexts/AuthContext.tsx:35`), read by `client/src/lib/api.ts:25` and `client/src/contexts/ThemeContext.tsx:58`.
+   - Accessible to JavaScript: any XSS vulnerability could exfiltrate the `7d` JWT from `localStorage` (note: HTTP-only cookies prevent direct token exfiltration via `document.cookie`, though XSS can still perform same-origin authenticated actions).
+   - **Precedence (`server/src/middleware/auth.ts:20-25`):** `req.cookies.briefready_token` takes precedence over `Authorization: Bearer`.
+   - **Cleanup:** `AuthContext.tsx` removes `briefready_token_fallback` on `logout()` and when `/auth/me` fails on refresh.
+   - **Recommendation:** Retain temporarily for cross-site Vercel Preview ↔ Render staging compatibility; evaluate migrating to a same-site proxy/custom domain or removing `localStorage` token persistence in a future auth hardening pass.
+2. **CORS & Cookie Configuration — Verified Locally:**
+   - `CLIENT_URL` exact matching and `CLIENT_URL_PATTERN` regex verified in `server/tests/unit/corsAndCookies.test.ts` (allows exact/matching origins with `Access-Control-Allow-Credentials: true`, responds `204` to `OPTIONS`, never returns `*`, rejects arbitrary/spoofed Vercel origins with no `Access-Control-Allow-Origin` header).
+   - Logout clears `briefready_token` with matching `HttpOnly`, `Path=/`, and `SameSite` attributes.
+   - *Staging-only note:* `SameSite=None; Secure` and cross-browser third-party cookie behavior (e.g., Safari ITP) require live browser verification after staging is deployed.
+   - *Minor hygiene note:* Disallowed CORS origins currently pass `new Error('Not allowed by CORS')` to Express's generic error handler, returning `500` and logging a stack trace (still safely omits CORS headers).
+3. **CI Workflow (`.github/workflows/ci.yml`):**
+   - Verified triggers (`push: kavish`, `pull_request: main`, `workflow_dispatch`), read-only `GITHUB_TOKEN`, isolated `mongo:8.0` service container, `TEST_GEMINI_MOCK=true`, concurrency cancellation, no `pull_request_target`, no secrets, and no auto-deploy.
+   - Hosted GitHub Actions execution remains unverified until the user pushes `kavish`.

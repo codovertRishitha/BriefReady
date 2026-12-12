@@ -32,7 +32,7 @@ test.describe('Full Regression E2E Suite', () => {
     await expect(page).toHaveURL(/\/analyses\/[^/]+\/requirements/);
 
     // Go to Clarification & Scope, regenerate & save brief
-    await page.getByRole('link', { name: /clarification & scope/i }).click();
+    await page.getByRole('link', { name: 'Clarification & Scope', exact: true }).click();
     await expect(page).toHaveURL(/\/analyses\/[^/]+\/clarification/);
 
     await page.getByRole('button', { name: /regenerate brief/i }).click();
@@ -49,17 +49,23 @@ test.describe('Full Regression E2E Suite', () => {
     const guestPage = await context.newPage();
     await guestPage.goto(shareUrl);
     await expect(guestPage.getByText('Read-Only Brief')).toBeVisible();
-    await expect(guestPage.getByText('Clothing Brand E-Commerce Store')).toBeVisible();
+    await expect(
+      guestPage.getByRole('heading', { name: 'Clothing Brand E-Commerce Store' })
+    ).toBeVisible();
     await guestPage.close();
 
-    // Revoke share link and verify 404/unavailable
+    // Revoke share link and wait for revocation to complete before verifying unavailable
     const revokeBtn = page.getByTitle('Revoke link').first();
     await revokeBtn.click();
+    await expect(page.getByText(/share link revoked/i)).toBeVisible();
 
     const guestPage2 = await context.newPage();
     await guestPage2.goto(shareUrl);
     await expect(guestPage2.getByText('Link Unavailable')).toBeVisible();
     await guestPage2.close();
+
+    // Close share modal before signing out
+    await page.getByRole('button', { name: 'Close modal' }).click();
 
     // Logout & verify protected route redirects
     await page.getByRole('button', { name: /sign out/i }).click();

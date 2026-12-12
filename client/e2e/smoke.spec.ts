@@ -24,10 +24,10 @@ test.describe('Critical Smoke Suite', () => {
 
     await expect(page).toHaveURL(/\/analyses\/[^/]+\/requirements/);
     await expect(page.getByText('Clothing Brand E-Commerce Store')).toBeVisible();
-    await expect(page.getByText('Product Pages')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Product Pages' })).toBeVisible();
 
     // Navigate to Clarification & Scope
-    await page.getByRole('link', { name: /clarification & scope/i }).click();
+    await page.getByRole('link', { name: 'Clarification & Scope', exact: true }).click();
     await expect(page).toHaveURL(/\/analyses\/[^/]+\/clarification/);
     await expect(page.getByText(/Which payment gateway/i)).toBeVisible();
 
