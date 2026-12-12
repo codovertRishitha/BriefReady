@@ -154,31 +154,67 @@ jobs:
           MONGODB_URI: mongodb://127.0.0.1:27017/briefready_e2e_test
           JWT_SECRET: ci-e2e-jwt-secret-minimum-8-chars
           JWT_EXPIRES_IN: 7d
-          CLIENT_URL: http://localhost:5180
+          CLIENT_URL: http://127.0.0.1:5180,http://localhost:5180
           GEMINI_API_KEY: ''
         run: |
-          nohup node server/dist/server.js > server.log 2>&1 &
-          nohup npm --prefix client run preview > client.log 2>&1 &
+          nohup node server/dist/server.js > server.log 2>&1 < /dev/null &
+          SERVER_PID=$!
+          echo "SERVER_PID=$SERVER_PID" >> "$GITHUB_ENV"
+
+          nohup npm --prefix client run preview -- --host 127.0.0.1 --strictPort > client.log 2>&1 < /dev/null &
+          CLIENT_PID=$!
+          echo "CLIENT_PID=$CLIENT_PID" >> "$GITHUB_ENV"
+
           for i in $(seq 1 30); do
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "ERROR: Backend process exited prematurely (PID $SERVER_PID)"
+              cat server.log
+              cat client.log
+              exit 1
+            fi
+            if ! kill -0 "$CLIENT_PID" 2>/dev/null; then
+              echo "ERROR: Frontend preview process exited prematurely (PID $CLIENT_PID)"
+              cat server.log
+              cat client.log
+              exit 1
+            fi
             if curl -sf http://127.0.0.1:5500/api/health > /dev/null && curl -sf http://127.0.0.1:5180 > /dev/null; then
-              echo "Services ready"
+              echo "Services ready (backend PID $SERVER_PID, frontend PID $CLIENT_PID)"
               exit 0
             fi
             sleep 1
           done
+
+          echo "ERROR: Timed out waiting for services to become ready after 30s"
+          echo "--- curl backend check ---"
+          curl -sv http://127.0.0.1:5500/api/health || true
+          echo "--- curl frontend check ---"
+          curl -sv http://127.0.0.1:5180 || true
+          echo "--- server.log ---"
           cat server.log
+          echo "--- client.log ---"
           cat client.log
           exit 1
 
       - name: Run Critical Smoke Tests (push to kavish)
         if: github.event_name != 'pull_request'
         working-directory: client
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:5180
         run: npm run test:e2e:smoke
 
       - name: Run Full E2E Regression Suite (PR to main)
         if: github.event_name == 'pull_request'
         working-directory: client
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:5180
         run: npm run test:e2e
+
+      - name: Stop backend & frontend preview
+        if: always()
+        run: |
+          if [ -n "${SERVER_PID:-}" ]; then kill "$SERVER_PID" 2>/dev/null || true; fi
+          if [ -n "${CLIENT_PID:-}" ]; then kill "$CLIENT_PID" 2>/dev/null || true; fi
 
       - name: Upload Playwright report on failure
         if: failure()
