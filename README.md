@@ -33,8 +33,8 @@ A deterministic TypeScript rule engine evaluates signals across the client reque
 
 <!-- Screenshot placeholder: Capture Dependency Impact Analysis section on RequirementAnalysisPage (/analyses/:id/requirements) showing Unresolved Decision -> Potentially Affected Areas cards. -->
 
-### 3. Prioritized Clarification Questions & Soft-Delete Workflow
-BriefReady generates contextual clarification questions tagged by category, priority (`HIGH` / `MEDIUM` / `LOW`), and rationale. Users can edit questions inline, change priority, mark items resolved, add custom questions, copy individual or all questions, and soft-delete or restore questions via the **Active / Deleted** tabs.
+### 3. Prioritized Clarification Questions, Soft-Delete & Clarification Composer
+BriefReady generates contextual clarification questions tagged by category, priority (`HIGH` / `MEDIUM` / `LOW`), and rationale. Users can edit questions inline, change priority, mark items resolved, add custom questions, copy individual or all questions, and soft-delete or restore questions via the **Active / Deleted** tabs. Users can also open the **Client-Ready Clarification Composer** (`Compose Message`) to generate editable Email and Slack drafts from selected unresolved questions (with copy-to-clipboard and `mailto:` support; BriefReady never sends messages directly and uses no email/Slack API provider).
 
 <!-- Screenshot placeholder: Capture Section A of ClarificationScopePage (/analyses/:id/clarification) showing question cards, priority selector, Resolved toggle, and Active/Deleted tabs. -->
 

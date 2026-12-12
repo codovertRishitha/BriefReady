@@ -159,3 +159,11 @@ export const createShareSchema = z.object({
 export const syncBriefSchema = z.object({
   force: z.boolean().optional().default(false),
 });
+
+export const composeClarificationSchema = z.object({
+  channel: z.enum(['EMAIL', 'SLACK']),
+  questionIds: z
+    .array(z.string().trim().min(1))
+    .min(1, 'Select at least one unresolved question')
+    .max(50, 'Cannot compose more than 50 questions at once'),
+});

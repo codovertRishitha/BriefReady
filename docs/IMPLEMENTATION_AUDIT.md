@@ -532,3 +532,32 @@ flowchart LR
 | `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
 | `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 5 files, 10 tests (incl. Demo Mode badge toggle) |
 | Playwright E2E (`AI_PROVIDER=mock`, no `GEMINI_API_KEY`) | **Passed** | Verified full end-to-end offline workflow without Gemini key |
+
+
+---
+
+## 27. Phase 3 — Client-Ready Clarification Composer
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Architecture & Implementation
+- **Provider-Abstracted Service (`server/src/services/ai/composerService.ts`):** Uses the existing `generateStructuredJson()` boundary (zero direct SDK calls in controllers). Validates outputs with strict Zod schemas (`emailDraftSchema`, `slackDraftSchema`). Supports both live Gemini and deterministic offline `mockProvider.ts` (`<CLARIFICATION_COMPOSER>`).
+- **API Endpoint (`POST /api/analyses/:id/clarifications/compose`):** Added `composeClarification` (`server/src/controllers/composerController.ts`) and `composeClarificationSchema`. Enforces auth, ownership (`403`), valid ObjectIds (`400`), and strictly rejects deleted or already-resolved question IDs (`400`). No new DB collection (ephemeral client-side editing).
+- **Frontend UI:** Added `client/src/components/common/ClarificationComposerModal.tsx` and `client/src/lib/mailto.ts`, wired via **Compose Message** in `ClarificationScopePage.tsx`.
+  - Independent per-channel draft state (`EMAIL` / `SLACK`).
+  - Overwrite confirmation when regenerating an edited draft.
+  - Duplicate-submit guard (`generatingRef`) and empty state when no unresolved questions exist.
+  - **Email:** editable Subject + Body, **Copy Email** (`Subject: ...\n\n<body>`), optional recipient input (blank by default), encoded `mailto:` link with length guard (`1900` chars). Never claims email was sent.
+  - **Slack:** editable message + **Copy Slack Message**. No Slack OAuth/API sending.
+  - **Mode Visibility:** Shows **Demo Mode · Mock AI** badge when generated in mock mode.
+
+### Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests | **Passed** | 10 files (incl. `composer.test.ts`) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 4 files (incl. `composer.integration.test.ts`) |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 6 files (incl. `ClarificationComposer.test.tsx`) |
+| Playwright E2E (`AI_PROVIDER=mock`, no key) | **Passed** | Smoke + full E2E incl. Composer Email & Slack generation |

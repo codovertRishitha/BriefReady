@@ -53,6 +53,16 @@ test.describe('Full Regression E2E Suite', () => {
     await page.reload();
     await expect(page.getByLabel('Editable final project brief')).toHaveValue(/\*\(Resolved\)\*/);
 
+    // Open Client-Ready Clarification Composer, generate Email & Slack drafts, edit & close
+    await page.getByRole('button', { name: /compose message/i }).click();
+    await page.getByRole('button', { name: /generate email draft/i }).click();
+    await expect(page.getByLabel('Email subject')).toHaveValue(/Clothing Brand E-Commerce Store/);
+    await page.getByLabel('Email subject').fill('Edited Subject — Clothing Store');
+    await page.getByRole('button', { name: /^slack$/i }).click();
+    await page.getByRole('button', { name: /generate slack draft/i }).click();
+    await expect(page.getByLabel('Slack message')).toHaveValue(/Clothing Brand E-Commerce Store/);
+    await page.getByRole('button', { name: 'Close modal' }).click();
+
     // Create scoped share link
     await page.getByRole('button', { name: /share/i }).first().click();
     await page.getByRole('button', { name: /generate share link/i }).click();

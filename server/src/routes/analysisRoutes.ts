@@ -24,12 +24,14 @@ import {
   updateScopeItem,
 } from '../controllers/scopeController';
 import { syncBrief } from '../controllers/briefController';
+import { composeClarification } from '../controllers/composerController';
 import { createShareLink, revokeShareLink } from '../controllers/shareController';
 import { requireAuth } from '../middleware/auth';
 import { createRateLimiter } from '../middleware/rateLimit';
 import { validateBody } from '../middleware/validate';
 import {
   bulkScopeUpdateSchema,
+  composeClarificationSchema,
   createAnalysisSchema,
   createQuestionSchema,
   createScopeItemSchema,
@@ -83,6 +85,14 @@ router.delete('/:id/scope/:itemId', deleteScopeItem);
 
 // Final Brief Synchronization
 router.post('/:id/brief/sync', validateBody(syncBriefSchema), syncBrief);
+
+// Client-Ready Clarification Composer
+router.post(
+  '/:id/clarifications/compose',
+  aiAnalysisRateLimit,
+  validateBody(composeClarificationSchema),
+  composeClarification
+);
 
 // Share Links
 router.post('/:id/share', validateBody(createShareSchema), createShareLink);

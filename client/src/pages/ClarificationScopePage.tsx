@@ -7,6 +7,7 @@ import {
   Download,
   HelpCircle,
   ListChecks,
+  Mail,
   Pencil,
   Plus,
   RotateCcw,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ClarificationComposerModal } from '../components/common/ClarificationComposerModal';
 import { ShareModal } from '../components/common/ShareModal';
 import { AppShell } from '../components/layout/AppShell';
 import { Badge, Button, Card, Modal, Spinner } from '../components/ui/Primitives';
@@ -39,6 +41,7 @@ export function ClarificationScopePage() {
   const [bundle, setBundle] = useState<AnalysisBundle | null>(null);
   const [loading, setLoading] = useState(true);
   const [shareScope, setShareScope] = useState<ShareScope | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
 
   // Question editing / adding
   const [editingQId, setEditingQId] = useState<string | null>(null);
@@ -665,6 +668,10 @@ export function ClarificationScopePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => setComposerOpen(true)}>
+              <Mail className="h-3.5 w-3.5" />
+              Compose Message
+            </Button>
             <Button variant="secondary" size="sm" onClick={() => setAddQOpen(true)}>
               <Plus className="h-3.5 w-3.5" />
               Add Question
@@ -1431,6 +1438,13 @@ export function ClarificationScopePage() {
           </div>
         </form>
       </Modal>
+
+      <ClarificationComposerModal
+        open={composerOpen}
+        onClose={() => setComposerOpen(false)}
+        analysisId={analysis.id}
+        questions={questions}
+      />
 
       {shareScope && (
         <ShareModal

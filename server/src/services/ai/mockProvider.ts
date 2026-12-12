@@ -335,7 +335,59 @@ export function buildDeterministicQuestionsAndScope(userPrompt: string) {
   };
 }
 
+export function buildDeterministicComposerDraft(userPrompt: string): unknown {
+  const channelMatch = /CHANNEL:\s*(EMAIL|SLACK)/i.exec(userPrompt);
+  const channel = (channelMatch?.[1] || 'EMAIL').toUpperCase();
+  const titleMatch = /PROJECT_TITLE:\s*(.+)/i.exec(userPrompt);
+  const projectTitle = (titleMatch?.[1] || 'Your Project').trim();
+  const questionsBlockMatch = /QUESTIONS:\s*([\s\S]*?)<\/CLARIFICATION_COMPOSER>/i.exec(userPrompt);
+  const rawLines = (questionsBlockMatch?.[1] || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const cleanQuestions = rawLines.map((line) =>
+    line
+      .replace(/^\d+\.\s*/, '')
+      .replace(/^\[(?:HIGH|MEDIUM|LOW)\]\s*/i, '')
+      .replace(/^\([^)]*\)\s*/, '')
+      .split(/\s+—\s+Why it matters:/i)[0]
+      .trim()
+  );
+
+  if (channel === 'SLACK') {
+    return {
+      body: [
+        `Hey — quick check-in on *${projectTitle}* before we finalize scope.`,
+        'Could you confirm the items below when you have a moment?',
+        '',
+        ...cleanQuestions.map((q) => `• ${q}`),
+        '',
+        'No rush, just reply here whenever works and we will lock everything in.',
+      ].join('\n'),
+    };
+  }
+
+  return {
+    subject: `Quick clarifications for ${projectTitle}`,
+    body: [
+      'Hi,',
+      '',
+      `Thanks for sharing the details for ${projectTitle}. Before we finalize the scope and timeline, could you please confirm the following items?`,
+      '',
+      ...cleanQuestions.map((q, idx) => `${idx + 1}. ${q}`),
+      '',
+      'Once we have your feedback, we will update the project brief and move straight into the next step.',
+      '',
+      'Best regards,',
+    ].join('\n'),
+  };
+}
+
 export function getMockAiResponse(userPrompt: string): unknown {
+  if (userPrompt.includes('<CLARIFICATION_COMPOSER>')) {
+    return buildDeterministicComposerDraft(userPrompt);
+  }
   if (userPrompt.includes('VALIDATED_REQUIREMENT_ANALYSIS')) {
     return buildDeterministicQuestionsAndScope(userPrompt);
   }
