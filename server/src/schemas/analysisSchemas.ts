@@ -51,6 +51,10 @@ export const dependencyImpactItemSchema = z.object({
   impactExplanation: z.string().trim().max(4000).default(''),
   severity: prioritySchema.default('MEDIUM'),
   ruleBasis: z.string().trim().max(500).default(''),
+  category: z.string().trim().max(100).optional(),
+  sourceRequirements: z.array(z.string()).optional(),
+  certainty: z.enum(['EXPLICIT', 'INFERRED', 'CONDITIONAL']).optional(),
+  relatedDependencies: z.array(z.string()).optional(),
 });
 
 export const createAnalysisSchema = z.object({

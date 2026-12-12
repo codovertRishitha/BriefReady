@@ -59,6 +59,8 @@ export interface AmbiguityItem {
   isExplicitlyStated: false;
 }
 
+export type DependencyCertainty = 'EXPLICIT' | 'INFERRED' | 'CONDITIONAL';
+
 export interface DependencyImpactItem {
   id: string;
   unresolvedDecision: string;
@@ -66,6 +68,10 @@ export interface DependencyImpactItem {
   impactExplanation: string;
   severity: PriorityLevel;
   ruleBasis: string;
+  category?: string;
+  sourceRequirements?: string[];
+  certainty?: DependencyCertainty;
+  relatedDependencies?: string[];
 }
 
 export interface Analysis {

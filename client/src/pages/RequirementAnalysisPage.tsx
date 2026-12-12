@@ -745,17 +745,41 @@ export function RequirementAnalysisPage() {
                   <div className="grid gap-4 md:grid-cols-12 md:items-center">
                     {/* Source Decision Node */}
                     <div className="md:col-span-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                          Unresolved Decision
+                          {dep.category || 'Unresolved Decision'}
                         </span>
-                        <Badge variant={dep.severity === 'HIGH' ? 'red' : 'amber'}>
-                          {dep.severity} Impact
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {dep.certainty && (
+                            <Badge
+                              variant={
+                                dep.certainty === 'EXPLICIT'
+                                  ? 'green'
+                                  : dep.certainty === 'CONDITIONAL'
+                                  ? 'neutral'
+                                  : 'amber'
+                              }
+                            >
+                              {dep.certainty === 'EXPLICIT'
+                                ? 'Explicit'
+                                : dep.certainty === 'CONDITIONAL'
+                                ? 'Conditional'
+                                : 'Inferred'}
+                            </Badge>
+                          )}
+                          <Badge variant={dep.severity === 'HIGH' ? 'red' : 'amber'}>
+                            {dep.severity} Impact
+                          </Badge>
+                        </div>
                       </div>
                       <p className="mt-1 text-sm font-semibold text-ink">
                         {dep.unresolvedDecision}
                       </p>
+                      {dep.sourceRequirements && dep.sourceRequirements.length > 0 && (
+                        <p className="mt-1 text-[11px] text-ink-muted">
+                          Triggered by: {dep.sourceRequirements.join(', ')}
+                        </p>
+                      )}
                     </div>
 
                     {/* Connector Arrow */}

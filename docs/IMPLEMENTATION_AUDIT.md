@@ -477,3 +477,33 @@ flowchart LR
 | `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
 | `client` unit/RTL tests | **Passed** | 5 files, 8 tests (incl. `RequirementAnalysisPage.test.tsx`) |
 | Playwright `full.spec.ts` | **Passed** | 1/1 (`21.6s`) — edit requirement → reload → verify synced final brief |
+
+
+---
+
+## 25. Phase 2.3 — Expanded Dependency Analysis Engine
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Architecture & Categories
+- **Declarative Rule Registry (`server/src/services/ai/dependencyRules.ts`):** Extracted rules from hardcoded `if` blocks into an extensible `DEPENDENCY_RULES` array (`18` total rules):
+  - **Preserved 8 original IDs:** `dep-payment-provider`, `dep-auth-method`, `dep-user-roles`, `dep-supported-devices`, `dep-deployment-platform`, `dep-data-retention`, `dep-catalog-variants`, `dep-timeline-mvp`.
+  - **Added 10 general-purpose categories:** `dep-notifications-comms`, `dep-file-media-storage`, `dep-search-filtering`, `dep-realtime-sync`, `dep-third-party-integrations`, `dep-security-compliance`, `dep-performance-scale`, `dep-accessibility-i18n`, `dep-reporting-analytics`, `dep-testing-operations`.
+- **Adding a Future Rule:** Append a `DependencyRule` object with a unique `id`, non-backtracking word-boundary `pattern`, optional `missingDecisionPattern`, `relatedRuleIds`, and add unit tests in `server/tests/unit/dependencyAnalysis.test.ts`.
+- **False-Positive Controls & Explainability (`server/src/services/ai/dependencyAnalysisService.ts`):**
+  - Clause-level negation guard suppresses negated-only matches (e.g., *"no payment integration needed"*).
+  - Conditional/optional detector marks tentative matches as `CONDITIONAL` instead of `EXPLICIT` / `INFERRED`.
+  - Only verified `CONFIRMED` requirements (`evidenceVerified !== false`) produce `EXPLICIT` certainty; user-reclassified items without verified quotes remain `INFERRED`.
+  - Deduplication via `Map<string, DependencyImpactItem>` and cross-category `relatedDependencies[]` linking only when both rules match.
+  - Zero additional Gemini API calls.
+- **Backward Compatibility:** All new fields (`category`, `sourceRequirements`, `certainty`, `relatedDependencies`) are optional in TypeScript types, Zod schemas, and `RequirementAnalysisPage.tsx`. Older saved dependency results render unchanged.
+
+### Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests | **Passed** | 8 files (incl. expanded `dependencyAnalysis.test.ts`) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 3 files, 10 tests (`11.75s`) |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 5 files, 9 tests (initial parallel fork pool timed out on Windows; passed cleanly sequentially) |

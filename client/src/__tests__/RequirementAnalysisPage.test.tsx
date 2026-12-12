@@ -155,4 +155,51 @@ describe('RequirementAnalysisPage individual editing', () => {
     );
     expect(screen.getByLabelText(/requirement title/i)).toHaveValue('Updated Draft Title');
   });
+
+  it('renders expanded dependency metadata and remains compatible with legacy dependency items', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      ...sampleBundle,
+      analysis: {
+        ...sampleBundle.analysis,
+        dependencyAnalysis: [
+          {
+            id: 'dep-payment-provider',
+            category: 'Payments & Transactions',
+            unresolvedDecision: 'Unspecified Payment Gateway & Currency Rules',
+            affectedRequirements: ['Checkout Flow'],
+            impactExplanation: 'Select a payment provider.',
+            severity: 'HIGH',
+            ruleBasis: 'Deterministic Rule: Payment',
+            certainty: 'EXPLICIT',
+            sourceRequirements: ['Product Pages'],
+          },
+          {
+            id: 'dep-legacy',
+            unresolvedDecision: 'Legacy Dependency Item',
+            affectedRequirements: ['Old Area'],
+            impactExplanation: 'Legacy explanation without optional metadata.',
+            severity: 'MEDIUM',
+            ruleBasis: 'Legacy Rule',
+          },
+        ],
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/analyses/a1/requirements']}>
+        <ToastProvider>
+          <Routes>
+            <Route path="/analyses/:id/requirements" element={<RequirementAnalysisPage />} />
+          </Routes>
+        </ToastProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText('Payments & Transactions')).toBeInTheDocument()
+    );
+    expect(screen.getByText('Explicit')).toBeInTheDocument();
+    expect(screen.getByText(/Triggered by: Product Pages/)).toBeInTheDocument();
+    expect(screen.getByText('Legacy Dependency Item')).toBeInTheDocument();
+  });
 });
