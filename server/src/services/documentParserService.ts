@@ -19,6 +19,9 @@ export interface ExtractedDocument {
 }
 
 export const MAX_UPLOAD_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_DOCX_ENTRIES = 250;
+export const MAX_DOCX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024; // 20 MB
+export const MAX_DOCX_COMPRESSION_RATIO = 100;
 export const MIN_EXTRACTED_TEXT_LENGTH = 10;
 export const MAX_EXTRACTED_TEXT_LENGTH = 15_000;
 export const EXTRACTION_TIMEOUT_MS = 15_000;
@@ -138,7 +141,8 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
 async function extractPdfText(buffer: Buffer): Promise<{ text: string; pageCount: number }> {
   let pageNum = 0;
   try {
-    const parsed = await pdfParse(buffer, {
+    // Pass a standalone Uint8Array copy so pdf.js v1.10.100 never reads from Node's shared Buffer pool or Vitest Buffer shims.
+    const parsed = await pdfParse(new Uint8Array(buffer) as unknown as Buffer, {
       pagerender: async (pageData: { getTextContent: () => Promise<{ items: Array<{ str?: string }> }> }) => {
         pageNum += 1;
         const textContent = await pageData.getTextContent();
@@ -177,7 +181,113 @@ async function extractPdfText(buffer: Buffer): Promise<{ text: string; pageCount
   }
 }
 
+export function inspectDocxArchiveLimits(buffer: Buffer): void {
+  // Locate End of Central Directory (PK\x05\x06) from the tail of the buffer
+  const minOffset = Math.max(0, buffer.length - 65557);
+  let eocdOffset = -1;
+  for (let i = buffer.length - 22; i >= minOffset; i -= 1) {
+    if (
+      buffer[i] === 0x50 &&
+      buffer[i + 1] === 0x4b &&
+      buffer[i + 2] === 0x05 &&
+      buffer[i + 3] === 0x06
+    ) {
+      eocdOffset = i;
+      break;
+    }
+  }
+
+  if (eocdOffset === -1) {
+    throw new AppError(
+      'Could not parse DOCX document. The archive may be corrupted or malformed.',
+      422,
+      'DOCX_PARSE_ERROR'
+    );
+  }
+
+  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
+  const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
+
+  if (totalEntries > MAX_DOCX_ENTRIES) {
+    throw new AppError(
+      'DOCX archive contains too many entries.',
+      422,
+      'DOCX_ARCHIVE_LIMIT_EXCEEDED'
+    );
+  }
+
+  let cursor = cdOffset;
+  let totalUncompressed = 0;
+  let totalCompressed = 0;
+  let hasDocumentXml = false;
+
+  for (let i = 0; i < totalEntries; i += 1) {
+    if (
+      cursor + 46 > buffer.length ||
+      buffer.readUInt32LE(cursor) !== 0x02014b50
+    ) {
+      throw new AppError(
+        'Could not parse DOCX document. Invalid archive directory.',
+        422,
+        'DOCX_PARSE_ERROR'
+      );
+    }
+
+    const compressedSize = buffer.readUInt32LE(cursor + 20);
+    const uncompressedSize = buffer.readUInt32LE(cursor + 24);
+    const nameLen = buffer.readUInt16LE(cursor + 28);
+    const extraLen = buffer.readUInt16LE(cursor + 30);
+    const commentLen = buffer.readUInt16LE(cursor + 32);
+
+    if (cursor + 46 + nameLen > buffer.length) {
+      throw new AppError(
+        'Could not parse DOCX document. Truncated archive entry.',
+        422,
+        'DOCX_PARSE_ERROR'
+      );
+    }
+
+    const entryName = buffer.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8');
+    if (entryName === 'word/document.xml') {
+      hasDocumentXml = true;
+    }
+
+    totalCompressed += compressedSize;
+    totalUncompressed += uncompressedSize;
+
+    if (totalUncompressed > MAX_DOCX_UNCOMPRESSED_BYTES) {
+      throw new AppError(
+        'DOCX decompressed content exceeds safe limits.',
+        422,
+        'DOCX_ARCHIVE_LIMIT_EXCEEDED'
+      );
+    }
+
+    cursor += 46 + nameLen + extraLen + commentLen;
+  }
+
+  if (
+    totalCompressed > 1024 &&
+    totalUncompressed / totalCompressed > MAX_DOCX_COMPRESSION_RATIO
+  ) {
+    throw new AppError(
+      'DOCX archive compression ratio exceeds safe limits.',
+      422,
+      'DOCX_ARCHIVE_LIMIT_EXCEEDED'
+    );
+  }
+
+  if (!hasDocumentXml) {
+    throw new AppError(
+      'Invalid DOCX archive: missing word/document.xml.',
+      422,
+      'DOCX_PARSE_ERROR'
+    );
+  }
+}
+
 async function extractDocxText(buffer: Buffer): Promise<string> {
+  inspectDocxArchiveLimits(buffer);
   try {
     const result = await mammoth.extractRawText({ buffer });
     const text = normalizeExtractedText(result.value || '');

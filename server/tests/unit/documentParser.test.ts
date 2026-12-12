@@ -1,12 +1,80 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractTextFromUploadedDocument,
+  MAX_DOCX_UNCOMPRESSED_BYTES,
   MAX_EXTRACTED_TEXT_LENGTH,
   MAX_UPLOAD_SIZE_BYTES,
   sanitizeFileName,
 } from '../../src/services/documentParserService';
+import { buildSyntheticDocx, buildSyntheticPdf } from '../helpers/syntheticDocuments';
 
 describe('documentParserService', () => {
+  it('extracts valid single-page and multi-page PDFs with page markers and ordering', async () => {
+    const onePagePdf = buildSyntheticPdf([
+      'Build a modern e-commerce store with Stripe checkout.',
+    ]);
+    const single = await extractTextFromUploadedDocument({
+      originalname: 'single-page.pdf',
+      mimetype: 'application/pdf',
+      size: onePagePdf.length,
+      buffer: onePagePdf,
+    });
+    expect(single.format).toBe('PDF');
+    expect(single.pageCount).toBe(1);
+    expect(single.text).toContain('--- Page 1 ---');
+    expect(single.text).toContain('Build a modern e-commerce store with Stripe checkout.');
+
+    const multiPagePdf = buildSyntheticPdf([
+      'Page one: User authentication and login.',
+      'Page two: Admin dashboard and analytics.',
+    ]);
+    const multi = await extractTextFromUploadedDocument({
+      originalname: 'multi-page.pdf',
+      mimetype: 'application/pdf',
+      size: multiPagePdf.length,
+      buffer: multiPagePdf,
+    });
+    expect(multi.format).toBe('PDF');
+    expect(multi.pageCount).toBe(2);
+    const p1Idx = multi.text.indexOf('--- Page 1 ---');
+    const p2Idx = multi.text.indexOf('--- Page 2 ---');
+    expect(p1Idx).toBeGreaterThanOrEqual(0);
+    expect(p2Idx).toBeGreaterThan(p1Idx);
+    expect(multi.text).toContain('Page one: User authentication and login.');
+    expect(multi.text).toContain('Page two: Admin dashboard and analytics.');
+  });
+
+  it('extracts valid DOCX paragraphs in order with Unicode and rejects oversized archives', async () => {
+    const docx = buildSyntheticDocx([
+      'First paragraph: Clinic booking portal — café & patient intake.',
+      'Second paragraph: Stripe payment integration and email reminders.',
+    ]);
+    const extracted = await extractTextFromUploadedDocument({
+      originalname: 'requirements.docx',
+      mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      size: docx.length,
+      buffer: docx,
+    });
+    expect(extracted.format).toBe('DOCX');
+    const firstIdx = extracted.text.indexOf('First paragraph:');
+    const secondIdx = extracted.text.indexOf('Second paragraph:');
+    expect(firstIdx).toBeGreaterThanOrEqual(0);
+    expect(secondIdx).toBeGreaterThan(firstIdx);
+    expect(extracted.text).toContain('café & patient intake');
+
+    const zipBombDocx = buildSyntheticDocx(['Small text'], {
+      declaredUncompressedSize: MAX_DOCX_UNCOMPRESSED_BYTES + 1024,
+    });
+    await expect(
+      extractTextFromUploadedDocument({
+        originalname: 'bomb.docx',
+        mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        size: zipBombDocx.length,
+        buffer: zipBombDocx,
+      })
+    ).rejects.toMatchObject({ statusCode: 422, code: 'DOCX_ARCHIVE_LIMIT_EXCEEDED' });
+  });
+
   it('extracts UTF-8 TXT content and strips BOM', async () => {
     const content = '\uFEFFBuild a modern e-commerce store with Stripe checkout.\r\nInclude an admin panel.';
     const result = await extractTextFromUploadedDocument({

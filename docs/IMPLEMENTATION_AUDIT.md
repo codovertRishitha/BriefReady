@@ -593,3 +593,40 @@ flowchart LR
 | `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
 | `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 6 files, 14 tests |
 | Playwright `upload.spec.ts` (`AI_PROVIDER=mock`) | **Passed** | Verified TXT upload → source badge → reload persistence |
+
+
+---
+
+## 29. Phase 4.1 — Document Parser Security and Successful Extraction Verification
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Dependency Verification & Upgrades (`server/`)
+- **Resolved Versions Before Upgrade:** `multer@2.0.0`, `mammoth@1.8.0`, `pdf-parse@1.1.1` (transitive `jszip@3.10.2`, `bluebird@3.4.7`).
+- **Upgraded Packages:** `npm.cmd install multer@^2.5.0 mammoth@^1.12.3` -> resolved **`multer@2.5.0`** (fixes CVE-2026-113872 / 2.x advisories), **`mammoth@1.12.3`** (fixes ReDoS / earlier traversal advisories), **`pdf-parse@1.1.1`** (retained).
+- **`npm audit` Results:**
+  - Total vulnerabilities reduced from **16** (`2 low, 10 moderate, 2 high, 2 critical`) to **14** (`2 low, 9 moderate, 1 high, 2 critical`).
+  - `npm audit --omit=dev`: **3** remaining production advisories (`mongodb` critical, `mongoose` critical -> `mongoose@9.13.4` semver-major; `zod` high -> `zod@4.6.7` semver-major) and **0** advisories in `multer`, `mammoth`, `pdf-parse`, or their transitive dependencies. Semver-major `mongoose` and `zod` upgrades are deferred outside Phase 4.1.
+- **`pdf-parse@1.1.1` Deep Import & Buffer Handling:** `pdf-parse/lib/pdf-parse.js` remains necessary because `pdf-parse/index.js` executes a `!module.parent` self-test attempting to read `./test/data/05-versions-space.pdf`. `extractPdfText()` now passes `new Uint8Array(buffer)` so bundled `pdf.js v1.10.100` never reads from Node's shared `Buffer` pool or Vitest `Buffer` shims.
+
+### Archive & Resource-Exhaustion Safeguards (`server/src/services/documentParserService.ts`)
+- Added `inspectDocxArchiveLimits(buffer)` to inspect ZIP End-of-Central-Directory (`PK\x05\x06`) and Central Directory (`PK\x01\x02`) headers **before** `mammoth.extractRawText()` decompresses entries:
+  - `MAX_DOCX_ENTRIES = 250`
+  - `MAX_DOCX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024` (20 MB)
+  - `MAX_DOCX_COMPRESSION_RATIO = 100` (enforced when compressed size > 1 KB)
+  - Verifies `word/document.xml` is present.
+- **Remaining Limitation:** `withTimeout()` (`Promise.race`, `15s`) guards async promises but cannot preempt synchronous CPU-bound parsing on the single Node.js event loop. Protection relies on the `5 MB` Multer memory cap, `inspectDocxArchiveLimits`, and `10–15,000` character extracted-text bounds; worker-thread isolation remains a future option if untrusted high-complexity PDFs require preemption.
+
+### Synthetic Fixtures & Verification Results
+- Added programmatic generators in `server/tests/helpers/syntheticDocuments.ts` (`buildSyntheticPdf`, `buildSyntheticDocx`).
+- Verified single-page and multi-page PDF extraction (page markers `--- Page N ---` and ordering), multi-paragraph Unicode DOCX extraction, ZIP-bomb rejection, and full HTTP `POST /api/analyses/upload` integration for PDF, DOCX, and TXT (persisted `inputSourceType`, `inputFileName`, `evidenceVerified: true`, `briefSyncStatus: 'SYNCED'`, no retained binary data, no partial records on invalid files).
+
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests | **Passed** | 11 files, 43 tests (`documentParser.test.ts`: 7/7) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 5 files, 16 tests (`upload.integration.test.ts`: 4/4) |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 6 files, 14 tests |
+| Playwright `e2e/upload.spec.ts` (`AI_PROVIDER=mock`) | **Passed** | 1 passed (22.0s) |

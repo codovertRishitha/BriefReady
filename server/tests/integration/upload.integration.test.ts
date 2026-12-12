@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Analysis } from '../../src/models/Analysis';
+import { buildSyntheticDocx, buildSyntheticPdf } from '../helpers/syntheticDocuments';
 import { clearTestDb, connectTestDb, disconnectTestDb } from '../helpers/testDb';
 
 process.env.TEST_GEMINI_MOCK = 'true';
@@ -60,6 +61,48 @@ describe('Document Upload API (Integration)', () => {
     expect(res.body.data.analysis.briefSyncStatus).toBe('SYNCED');
     expect(res.body.data.questions.length).toBeGreaterThan(0);
     expect(res.body.data.scopeItems.length).toBeGreaterThan(0);
+  });
+
+  it('accepts valid PDF and DOCX uploads, persists extracted text & verified evidence, and syncs brief', async () => {
+    const agent = await registerAgent('pdf-docx@example.com');
+
+    const pdfBuf = buildSyntheticPdf([
+      'Build a modern e-commerce website with product pages and Stripe checkout.',
+      'Also include an admin panel and email notifications.',
+    ]);
+    const pdfRes = await agent
+      .post('/api/analyses/upload')
+      .attach('document', pdfBuf, {
+        filename: 'store-spec.pdf',
+        contentType: 'application/pdf',
+      });
+
+    expect(pdfRes.status).toBe(201);
+    expect(pdfRes.body.data.analysis.inputSourceType).toBe('PDF');
+    expect(pdfRes.body.data.analysis.inputFileName).toBe('store-spec.pdf');
+    expect(pdfRes.body.data.analysis.originalRequest).toContain('--- Page 1 ---');
+    expect(pdfRes.body.data.analysis.confirmedRequirements.length).toBeGreaterThan(0);
+    expect(pdfRes.body.data.analysis.confirmedRequirements[0].evidenceVerified).toBe(true);
+    expect(pdfRes.body.data.analysis.briefSyncStatus).toBe('SYNCED');
+
+    const docxBuf = buildSyntheticDocx([
+      'Build a clinic booking portal with patient login.',
+      'Include Stripe payment integration and automated email reminders.',
+    ]);
+    const docxRes = await agent
+      .post('/api/analyses/upload')
+      .attach('document', docxBuf, {
+        filename: 'clinic-spec.docx',
+        contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+
+    expect(docxRes.status).toBe(201);
+    expect(docxRes.body.data.analysis.inputSourceType).toBe('DOCX');
+    expect(docxRes.body.data.analysis.inputFileName).toBe('clinic-spec.docx');
+    expect(docxRes.body.data.analysis.originalRequest).toContain('clinic booking portal');
+    expect(docxRes.body.data.analysis.confirmedRequirements.length).toBeGreaterThan(0);
+    expect(docxRes.body.data.analysis.confirmedRequirements[0].evidenceVerified).toBe(true);
+    expect(docxRes.body.data.analysis.briefSyncStatus).toBe('SYNCED');
   });
 
   it('rejects unsupported extensions and corrupted PDFs without creating partial analysis records', async () => {
