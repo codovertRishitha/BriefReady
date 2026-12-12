@@ -19,16 +19,16 @@ export interface ComposedDraft {
   questionCount: number;
 }
 
-const emailDraftSchema = z.object({
+export const emailDraftSchema = z.object({
   subject: z.string().trim().min(1).max(200),
   body: z.string().trim().min(1).max(10000),
 });
 
-const slackDraftSchema = z.object({
+export const slackDraftSchema = z.object({
   body: z.string().trim().min(1).max(6000),
 });
 
-const EMAIL_SYSTEM_INSTRUCTION = `You are BriefReady's Client Communication Assistant.
+export const EMAIL_SYSTEM_INSTRUCTION = `You are BriefReady's Client Communication Assistant.
 Write a polite, clear, client-ready email asking the client to confirm unresolved clarification questions.
 
 RULES:
@@ -39,7 +39,7 @@ RULES:
 - Keep language concise and free of unnecessary technical jargon.
 - Return ONLY valid JSON: { "subject": "...", "body": "..." }`;
 
-const SLACK_SYSTEM_INSTRUCTION = `You are BriefReady's Client Communication Assistant.
+export const SLACK_SYSTEM_INSTRUCTION = `You are BriefReady's Client Communication Assistant.
 Write a concise, conversational, professional Slack message asking the client to clarify unresolved questions.
 
 RULES:

@@ -22,7 +22,7 @@ const strOrDefault = (fallback = '') =>
     .nullish()
     .transform((v) => v ?? fallback);
 
-const aiQuestionsAndScopeSchema = z.object({
+export const aiQuestionsAndScopeSchema = z.object({
   questions: z
     .array(
       z.object({
@@ -67,7 +67,7 @@ const aiQuestionsAndScopeSchema = z.object({
   finalBrief: strOrDefault(''),
 });
 
-const SYSTEM_INSTRUCTION = `You are BriefReady's Technical Scoping & Brief Architect.
+export const QUESTIONS_AND_SCOPE_SYSTEM_INSTRUCTION = `You are BriefReady's Technical Scoping & Brief Architect.
 Your core principle is: "Never turn an assumption into a project commitment."
 
 SECURITY RULE:
@@ -142,7 +142,7 @@ DEPENDENCY_IMPACT_ANALYSIS:
 ${JSON.stringify(dependencies, null, 2)}`;
 
   const rawJson = await generateStructuredJson<unknown>({
-    systemInstruction: SYSTEM_INSTRUCTION,
+    systemInstruction: QUESTIONS_AND_SCOPE_SYSTEM_INSTRUCTION,
     userPrompt,
     temperature: 0.25,
   });

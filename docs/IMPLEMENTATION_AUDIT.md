@@ -747,3 +747,48 @@ flowchart LR
 1. User review and explicit approval of this Phase 4.2A audit and design.
 2. Explicit user-authorized maximum spending cap before any live API call.
 3. One minimal 1-call credit-accounting verification check on ASI:One before running the full Phase 4.2C benchmark.
+
+
+---
+
+## 31. Phase 4.2B — ASI:One Evaluation Adapter and Benchmark Infrastructure
+
+**Completed Date:** December 13, 2026  
+**Branch:** `kavish` (evaluation-only infrastructure; zero live API calls, zero credits consumed, nothing pushed)
+
+### 31.1 Adapter Architecture & Files Created / Modified
+- **Evaluation-Only Boundary:** ASI:One is strictly isolated under `server/src/evaluation/`. Runtime `AI_PROVIDER` (`'gemini' | 'mock'`), `Analysis.ts` Mongoose enums, `geminiClient.ts`, and `mockProvider.ts` remain untouched.
+- **Files Created:**
+  - `server/src/evaluation/asiOneSchemaConverter.ts` — Zod-to-ASI:One strict JSON Schema converter (`additionalProperties: false`, all keys in `required`, optional/nullable/default/catch wrapped as nullable, `.pipe(...)` unwrapped to target schema; throws clearly on unsupported constructs like `ZodRecord`).
+  - `server/src/evaluation/asiOneAdapter.ts` — Isolated `fetch`-based adapter targeting `POST https://api.asi1.ai/v1/chat/completions` with `Authorization: Bearer $ASI_ONE_API_KEY`, secret sanitization, centralized `ASI_ONE_PRICING`, `AbortController` timeouts (`45s` for `asi1-mini`/`asi1`, `90s` for `asi1-ultra`), and bounded retries (`maxRetries = 2`) for `429`/`5xx`/timeouts/network errors (respecting `Retry-After` + exponential backoff with jitter; never retrying `401`, `402`, `400`, malformed JSON, or Zod validation errors).
+  - `server/src/evaluation/benchmarkDataset.ts` — Versioned synthetic dataset (`DATASET_VERSION = '2026-12-13.v1'`) with scenarios `S1`–`S8` and explicit `WORKFLOW_SCENARIO_MAP` covering `REQUIREMENT_ANALYSIS`, `QUESTIONS_AND_SCOPE`, `COMPOSER_EMAIL`, and `COMPOSER_SLACK`.
+  - `server/src/evaluation/benchmarkRunner.ts` — Multi-model runner (`gemini-3.5-flash-lite`, `asi1-mini`, `asi1`, `asi1-ultra`), defaulting `repetitions = 3` and `allowLiveApi = false`, capturing usage (`promptTokens`, `completionTokens`, `totalTokens`, `cachedPromptTokens`, `reasoningTokens`), latency, retries, evidence verification rate, and estimated USD cost, with per-execution `try/catch` isolation and raw JSON output (`raw/<executionId>.json`).
+  - `server/src/evaluation/benchmarkReporter.ts` — Generates `summary.csv`, `summary.md` (with directional-comparison note), and blind human-review artifacts (`blind-review/review-items.json`, `blind-review/answer-key.json`, `blind-review/rubric-template.md` on a `0–2` scale across 8 dimensions).
+  - `server/src/evaluation/runBenchmarkCli.ts` — CLI entrypoint supporting `--mode=mock` (default) and gated `--mode=live --confirm-spend`.
+  - `server/tests/unit/asiOneAdapter.test.ts` and `server/tests/unit/benchmarkRunner.test.ts`.
+- **Files Modified:**
+  - `server/.env.example` (added optional `ASI_ONE_API_KEY=""` placeholder).
+  - `.gitignore` (ignored `benchmark-output/` and `server/benchmark-output/`).
+  - `server/src/services/ai/requirementAnalysisService.ts`, `questionsAndScopeService.ts`, `composerService.ts` (exported existing schema constants and system instructions without changing runtime behaviour).
+
+### 31.2 Usage Guide (Mocked vs. Future Authorized Live Run)
+- **Mocked Benchmark (offline, zero credits):**
+  ```powershell
+  cd D:\BriefsReady\BriefReady\server
+  npx.cmd tsx src/evaluation/runBenchmarkCli.ts --mode=mock --reps=1
+  ```
+- **Future Authorized Live Benchmark (Phase 4.2C, requires explicit approval & spend cap):**
+  - Requires `ASI_ONE_API_KEY` and `GEMINI_API_KEY` in local environment plus explicit `--mode=live --confirm-spend --reps=3`.
+  - At `3` repetitions across all `4` models (`16` scenario-workflow pairs/model × `3` reps = `48` executions/model, `192` total executions across 4 models: `144` ASI:One calls + `48` Gemini calls).
+
+### 31.3 Verification Results (Phase 4.2B)
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests (`--fileParallelism=false`) | **Passed** | 13 files, 59 tests (`asiOneAdapter.test.ts`: 12/12, `benchmarkRunner.test.ts`: 4/4) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 5 files, 16 tests |
+| Mocked Benchmark CLI (`--mode=mock --reps=1`) | **Passed** | 64/64 executions succeeded |
+
+### 31.4 Known Limitations & Confirmations
+- **Limitations:** `zodToAsiStrictJsonSchema` does not support `ZodRecord` or `ZodIntersection`; Gemini cost estimation in `benchmarkRunner.ts` records `costStatus: 'UNAVAILABLE'` (token counts are captured via `usageMetadata`, while Gemini pricing is not hardcoded); `asi1`/`asi1-ultra` internal reasoning-retry token overhead is only observable via total `completion_tokens` / `reasoning_tokens` returned by the API.
+- **Confirmations:** Zero live API calls were made, zero ASI:One credits were consumed, Gemini and mock providers remain intact, ASI:One remains evaluation-only, MongoDB schemas are unchanged, and no remote was pushed.
