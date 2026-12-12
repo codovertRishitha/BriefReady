@@ -426,6 +426,12 @@ export function RequirementAnalysisPage() {
             {analysis.aiProvider === 'mock' && (
               <Badge variant="amber">Demo Mode · Mock AI</Badge>
             )}
+            {analysis.inputSourceType && analysis.inputSourceType !== 'TEXT' && (
+              <Badge variant="neutral">
+                Source: {analysis.inputSourceType}
+                {analysis.inputFileName ? ` · ${analysis.inputFileName}` : ''}
+              </Badge>
+            )}
             {analysis.briefSyncStatus === 'SYNCED' && (
               <Badge variant="green">Brief up to date</Badge>
             )}

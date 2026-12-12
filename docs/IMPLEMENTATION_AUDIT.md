@@ -561,3 +561,35 @@ flowchart LR
 | `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
 | `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 6 files (incl. `ClarificationComposer.test.tsx`) |
 | Playwright E2E (`AI_PROVIDER=mock`, no key) | **Passed** | Smoke + full E2E incl. Composer Email & Slack generation |
+
+
+---
+
+## 28. Phase 4 — Multi-Format Project Input (PDF, DOCX, TXT)
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Architecture & Dependencies
+- **Added Server Dependencies:** `multer@^2.0.0` (patched 2.x memory storage, MIT), `pdf-parse@^1.1.1` (MIT), `mammoth@^1.8.0` (BSD-2-Clause), plus `@types/multer@^2.0.0` and `@types/pdf-parse@^1.1.4`.
+- **Extraction Service (`server/src/services/documentParserService.ts`):**
+  - Supports `.pdf`, `.docx`, and `.txt` only (rejects `.doc`, `.docm`, `.rtf`, images).
+  - Layered validation: extension allowlist → MIME check → magic-byte/content inspection (`%PDF-`, `PK\x03\x04`, fatal UTF-8 decode + null-byte rejection + BOM stripping).
+  - Limits: **5 MB** max upload size, **10–15,000** extracted characters, **15s** extraction timeout.
+  - Preserves PDF page markers (`--- Page N ---`), detects encrypted/password-protected PDFs (`422 PDF_ENCRYPTED`), and rejects scanned/image-only PDFs (`422 PDF_NO_EXTRACTABLE_TEXT` — OCR not supported).
+  - Sanitizes filenames (`sanitizeFileName`), processes in memory with zero permanent binary storage (no GridFS, no object storage, no temp upload directory), and never logs document contents.
+- **Shared Analysis Pipeline (`POST /api/analyses/upload`):**
+  - Protected by `requireAuth`, `aiAnalysisRateLimit`, and `handleSingleDocumentUpload` (`server/src/middleware/upload.ts`).
+  - Refactored `analysisController.ts` to share `runAndPersistAnalysis()` between manual text (`POST /api/analyses`) and document upload (`POST /api/analyses/upload`).
+  - Persists optional `inputSourceType` (`TEXT | PDF | DOCX | TXT`) and `inputFileName` on `Analysis`.
+- **Frontend UI:** Added `api.postForm()` (`client/src/lib/api.ts`), PDF/DOCX/TXT upload selector with file metadata, remove/replace controls, client-side validation, and duplicate-submit guard in `DashboardPage.tsx`, plus a subtle source badge on `RequirementAnalysisPage.tsx`.
+
+### Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests | **Passed** | 11 files (incl. `documentParser.test.ts`) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 5 files (incl. `upload.integration.test.ts`) |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 6 files, 14 tests |
+| Playwright `upload.spec.ts` (`AI_PROVIDER=mock`) | **Passed** | Verified TXT upload → source badge → reload persistence |

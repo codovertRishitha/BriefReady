@@ -58,7 +58,7 @@ describe('DashboardPage', () => {
     const submitBtn = screen.getByRole('button', { name: /analyze request/i });
     await user.click(submitBtn);
     expect(
-      screen.getByText(/please enter at least 10 characters describing the client request/i)
+      screen.getByText(/please enter at least 10 characters or upload a pdf, docx, or txt document/i)
     ).toBeInTheDocument();
     expect(postSpy).not.toHaveBeenCalled();
 
@@ -88,5 +88,40 @@ describe('DashboardPage', () => {
     await waitFor(() =>
       expect(screen.getByText(/Demo Mode · Mock AI/i)).toBeInTheDocument()
     );
+  });
+
+  it('supports selecting, removing, and uploading a TXT document via postForm', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue([]);
+    const postFormSpy = vi.spyOn(api, 'postForm').mockResolvedValue({
+      analysis: { id: 'a-doc' },
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <DashboardPage />
+        </ToastProvider>
+      </MemoryRouter>
+    );
+
+    const fileInput = screen.getByLabelText(/upload project document/i) as HTMLInputElement;
+    const file = new File(['Build an e-commerce store with Stripe checkout.'], 'client-brief.txt', {
+      type: 'text/plain',
+    });
+
+    await user.upload(fileInput, file);
+    expect(screen.getByText('client-brief.txt')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /analyze document/i })).toBeInTheDocument();
+
+    // Remove and re-attach
+    await user.click(screen.getByRole('button', { name: /remove uploaded file/i }));
+    expect(screen.queryByText('client-brief.txt')).not.toBeInTheDocument();
+
+    await user.upload(fileInput, file);
+    await user.click(screen.getByRole('button', { name: /analyze document/i }));
+
+    await waitFor(() => expect(postFormSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/analyses/a-doc/requirements'));
   });
 });

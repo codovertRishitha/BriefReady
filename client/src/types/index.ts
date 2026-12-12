@@ -89,6 +89,8 @@ export interface Analysis {
   summaryNotes?: string;
   finalBrief?: string;
   aiProvider?: 'gemini' | 'mock';
+  inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT';
+  inputFileName?: string;
   briefSourceVersion?: number;
   briefSyncedVersion?: number;
   briefSourceHash?: string;

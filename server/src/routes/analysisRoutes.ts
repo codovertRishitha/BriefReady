@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   createAnalysis,
+  createAnalysisFromUpload,
   deleteAnalysis,
   duplicateAnalysis,
   getAnalysis,
@@ -28,6 +29,7 @@ import { composeClarification } from '../controllers/composerController';
 import { createShareLink, revokeShareLink } from '../controllers/shareController';
 import { requireAuth } from '../middleware/auth';
 import { createRateLimiter } from '../middleware/rateLimit';
+import { handleSingleDocumentUpload } from '../middleware/upload';
 import { validateBody } from '../middleware/validate';
 import {
   bulkScopeUpdateSchema,
@@ -55,6 +57,7 @@ router.use(requireAuth);
 
 // Analyses CRUD
 router.post('/', aiAnalysisRateLimit, validateBody(createAnalysisSchema), createAnalysis);
+router.post('/upload', aiAnalysisRateLimit, handleSingleDocumentUpload, createAnalysisFromUpload);
 router.get('/', listAnalyses);
 router.get('/:id', getAnalysis);
 router.patch('/:id', validateBody(updateAnalysisSchema), updateAnalysis);

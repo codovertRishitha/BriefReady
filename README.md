@@ -23,8 +23,8 @@ Rather than forcing clients to adopt a rigid intake form, **BriefReady analyzes 
 
 ## Key Features
 
-### 1. Evidence-Backed Requirement & Risk Analysis
-Paste any informal request (up to 15,000 characters) or load the built-in example. BriefReady classifies **Confirmed Requirements**, **Unclear Requirements**, **Missing Information**, and **Ambiguities / Assumptions / Contradictions**, and runs a deterministic quote-verification check (`verifyEvidenceQuote`) to flag any unverified AI citations.
+### 1. Evidence-Backed Requirement & Risk Analysis (Text + PDF/DOCX/TXT Upload)
+Paste any informal request (up to 15,000 characters), load the built-in example, or upload a **PDF**, **DOCX**, or **TXT** document (max **5 MB**; scanned/image-only PDFs requiring OCR are not supported). Extracted text feeds into the exact same analysis pipeline without storing original binary files on disk. BriefReady classifies **Confirmed Requirements**, **Unclear Requirements**, **Missing Information**, and **Ambiguities / Assumptions / Contradictions**, and runs a deterministic quote-verification check (`verifyEvidenceQuote`) to flag any unverified AI citations.
 
 <!-- Screenshot placeholder: Capture RequirementAnalysisPage (/analyses/:id/requirements) showing the 3 summary cards, Confirmed Requirements with Supporting Evidence, and Ambiguity & Assumption Detection. -->
 

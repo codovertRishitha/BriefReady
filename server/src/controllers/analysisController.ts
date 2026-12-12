@@ -22,7 +22,11 @@ import {
   computeBriefSourceHash,
   trySyncBriefAfterMutation,
 } from '../services/briefSyncService';
-import { ConflictError, ForbiddenError, NotFoundError } from '../utils/errors';
+import {
+  extractTextFromUploadedDocument,
+  SupportedDocumentFormat,
+} from '../services/documentParserService';
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../utils/errors';
 
 const inFlightAnalyses = new Set<string>();
 
@@ -38,6 +42,96 @@ async function getOwnedAnalysisOrThrow(analysisId: string, userId: string) {
     throw new ForbiddenError('You do not have access to this analysis');
   }
   return analysis;
+}
+
+async function runAndPersistAnalysis(params: {
+  userId: string;
+  projectTitle?: string;
+  originalRequest: string;
+  inputSourceType: 'TEXT' | SupportedDocumentFormat;
+  inputFileName?: string;
+}) {
+  const { userId, projectTitle, originalRequest, inputSourceType, inputFileName = '' } = params;
+  const t0 = Date.now();
+  console.log('[createAnalysis] 1. Request received', {
+    userId,
+    requestLength: originalRequest.length,
+    hasCustomTitle: Boolean(projectTitle),
+    inputSourceType,
+  });
+
+  console.log('[createAnalysis] 2. Calling analyzeRequirements...');
+  const requirementResult = await analyzeRequirements(originalRequest, projectTitle);
+  console.log(`[createAnalysis] 3. analyzeRequirements completed in ${Date.now() - t0}ms`);
+
+  const tDep = Date.now();
+  const dependencyAnalysis = await analyzeDependencies(originalRequest, requirementResult);
+  console.log(`[createAnalysis] 4. analyzeDependencies completed in ${Date.now() - tDep}ms`);
+
+  const tQ = Date.now();
+  console.log('[createAnalysis] 5. Calling generateQuestionsAndScope...');
+  const {
+    questions: generatedQuestions,
+    scopeItems: generatedScope,
+    finalBrief,
+  } = await generateQuestionsAndScope(originalRequest, requirementResult, dependencyAnalysis);
+  console.log(`[createAnalysis] 6. generateQuestionsAndScope completed in ${Date.now() - tQ}ms`);
+
+  const tDb = Date.now();
+  console.log('[createAnalysis] 7. Saving to MongoDB...');
+  const analysis = await Analysis.create({
+    userId,
+    projectTitle: requirementResult.projectTitle,
+    originalRequest,
+    status: 'DRAFT',
+    confirmedRequirements: requirementResult.confirmedRequirements,
+    unclearRequirements: requirementResult.unclearRequirements,
+    missingInformation: requirementResult.missingInformation,
+    ambiguityAnalysis: requirementResult.ambiguityAnalysis,
+    assumptionAnalysis: requirementResult.assumptionAnalysis,
+    dependencyAnalysis,
+    finalBrief,
+    aiProvider: getActiveAiProvider(),
+    inputSourceType,
+    inputFileName,
+  });
+
+  const questions = await ClarificationQuestion.insertMany(
+    generatedQuestions.map((q) => ({
+      ...q,
+      analysisId: analysis._id,
+    }))
+  );
+
+  const scopeItems = await ScopeItem.insertMany(
+    generatedScope.map((s) => ({
+      ...s,
+      analysisId: analysis._id,
+    }))
+  );
+
+  const initialHash = computeBriefSourceHash({
+    analysis,
+    questions,
+    scopeItems,
+  });
+  analysis.briefSourceVersion = 1;
+  analysis.briefSyncedVersion = 1;
+  analysis.briefSourceHash = initialHash;
+  analysis.briefManualOverride = false;
+  analysis.briefLastSyncedAt = new Date();
+  analysis.briefSyncStatus = 'SYNCED';
+  analysis.briefLastError = '';
+  await analysis.save();
+  console.log(
+    `[createAnalysis] 8. MongoDB saves completed in ${Date.now() - tDb}ms (total ${Date.now() - t0}ms)`
+  );
+
+  return {
+    analysis: analysis.toJSON(),
+    questions: questions.map((q) => q.toJSON()),
+    scopeItems: scopeItems.map((s) => s.toJSON()),
+  };
 }
 
 export async function createAnalysis(
@@ -62,85 +156,60 @@ export async function createAnalysis(
       originalRequest: string;
     };
 
-    const t0 = Date.now();
-    console.log('[createAnalysis] 1. Request received', {
-      userId: req.user?.id,
-      requestLength: originalRequest?.length ?? 0,
-      hasCustomTitle: Boolean(projectTitle),
-    });
-
-    console.log('[createAnalysis] 2. Calling analyzeRequirements...');
-    const requirementResult = await analyzeRequirements(originalRequest, projectTitle);
-    console.log(`[createAnalysis] 3. analyzeRequirements completed in ${Date.now() - t0}ms`);
-
-    const tDep = Date.now();
-    const dependencyAnalysis = await analyzeDependencies(originalRequest, requirementResult);
-    console.log(`[createAnalysis] 4. analyzeDependencies completed in ${Date.now() - tDep}ms`);
-
-    const tQ = Date.now();
-    console.log('[createAnalysis] 5. Calling generateQuestionsAndScope...');
-    const {
-      questions: generatedQuestions,
-      scopeItems: generatedScope,
-      finalBrief,
-    } = await generateQuestionsAndScope(originalRequest, requirementResult, dependencyAnalysis);
-    console.log(`[createAnalysis] 6. generateQuestionsAndScope completed in ${Date.now() - tQ}ms`);
-
-    const tDb = Date.now();
-    console.log('[createAnalysis] 7. Saving to MongoDB...');
-    const analysis = await Analysis.create({
-      userId: req.user!.id,
-      projectTitle: requirementResult.projectTitle,
+    const data = await runAndPersistAnalysis({
+      userId,
+      projectTitle,
       originalRequest,
-      status: 'DRAFT',
-      confirmedRequirements: requirementResult.confirmedRequirements,
-      unclearRequirements: requirementResult.unclearRequirements,
-      missingInformation: requirementResult.missingInformation,
-      ambiguityAnalysis: requirementResult.ambiguityAnalysis,
-      assumptionAnalysis: requirementResult.assumptionAnalysis,
-      dependencyAnalysis,
-      finalBrief,
-      aiProvider: getActiveAiProvider(),
+      inputSourceType: 'TEXT',
     });
-
-    const questions = await ClarificationQuestion.insertMany(
-      generatedQuestions.map((q) => ({
-        ...q,
-        analysisId: analysis._id,
-      }))
-    );
-
-    const scopeItems = await ScopeItem.insertMany(
-      generatedScope.map((s) => ({
-        ...s,
-        analysisId: analysis._id,
-      }))
-    );
-
-    const initialHash = computeBriefSourceHash({
-      analysis,
-      questions,
-      scopeItems,
-    });
-    analysis.briefSourceVersion = 1;
-    analysis.briefSyncedVersion = 1;
-    analysis.briefSourceHash = initialHash;
-    analysis.briefManualOverride = false;
-    analysis.briefLastSyncedAt = new Date();
-    analysis.briefSyncStatus = 'SYNCED';
-    analysis.briefLastError = '';
-    await analysis.save();
-    console.log(
-      `[createAnalysis] 8. MongoDB saves completed in ${Date.now() - tDb}ms (total ${Date.now() - t0}ms)`
-    );
 
     res.status(201).json({
       success: true,
-      data: {
-        analysis: analysis.toJSON(),
-        questions: questions.map((q) => q.toJSON()),
-        scopeItems: scopeItems.map((s) => s.toJSON()),
-      },
+      data,
+    });
+  } catch (err) {
+    next(err);
+  } finally {
+    inFlightAnalyses.delete(userId);
+  }
+}
+
+export async function createAnalysisFromUpload(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  const userId = req.user!.id;
+  if (inFlightAnalyses.has(userId)) {
+    next(
+      new ConflictError(
+        'An analysis is already in progress for your account. Please wait for it to finish.'
+      )
+    );
+    return;
+  }
+  inFlightAnalyses.add(userId);
+
+  try {
+    if (!req.file) {
+      throw new BadRequestError('Please attach a PDF, DOCX, or TXT document.');
+    }
+
+    const extracted = await extractTextFromUploadedDocument(req.file);
+    const rawTitle =
+      typeof req.body?.projectTitle === 'string' ? req.body.projectTitle.trim().slice(0, 200) : '';
+
+    const data = await runAndPersistAnalysis({
+      userId,
+      projectTitle: rawTitle || undefined,
+      originalRequest: extracted.text,
+      inputSourceType: extracted.format,
+      inputFileName: extracted.fileName,
+    });
+
+    res.status(201).json({
+      success: true,
+      data,
     });
   } catch (err) {
     next(err);
