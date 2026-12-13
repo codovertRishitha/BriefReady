@@ -977,3 +977,199 @@ flowchart LR
 | `server` integration tests (`mongo:8.0`, `--testTimeout=30000`) | **Passed** | 6 files, 18 tests |
 | `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
 | `client` unit/RTL tests (`--fileParallelism=false --pool=threads`) | **Passed** | 7 files, 17 tests |
+
+
+---
+
+## 36. Milestone 0 — Post-Launch Product Overhaul Audit & Implementation Plan
+
+**Audit Date:** December 13, 2026  
+**Branch:** `kavish` (`730131e`, synced with `origin/kavish`, clean working tree)  
+**Scope:** Strictly read-only audit & planning. No source code modified, no tests/builds/lints executed, no commits created, no pushes made.
+
+### 36.1 Feature A — Removal of Judge Demo Mode & Slack Clarification
+
+#### Judge Demo Mode (Exact Locations to Remove / Clean)
+- **Server:**
+  - `server/src/controllers/demoController.ts` (delete)
+  - `server/src/routes/demoRoutes.ts` (delete)
+  - `server/src/app.ts` (remove `demoRoutes` import and `/api/demo` mount)
+  - `server/src/models/User.ts` (remove `isDemo`, `demoExpiresAt` — note existing `demo+*@briefready.local` records in any local DB are untouched unless explicitly cleaned later)
+  - `server/src/middleware/auth.ts` (remove `isDemo`/`demoExpiresAt` selection & expiry check)
+  - `server/src/scripts/createIndexes.ts` (stays valid; `User.email` index remains)
+  - `server/tests/integration/workspaceAndDemo.integration.test.ts` (remove demo test block; retain workspace collaboration tests)
+- **Client:**
+  - `client/src/pages/AuthPages.tsx` (remove `Try Judge Demo` button, `handleTryDemo`, `demoLoading`, helper copy)
+  - `client/src/contexts/AuthContext.tsx` (remove `DemoSessionResponse`, `startDemoSession`, `isDemo` wiring)
+  - `client/src/components/layout/AppShell.tsx` (remove `Judge Demo Mode` banner & `handleResetDemo` calling `/demo/reset`)
+  - `client/src/types/index.ts` (remove `isDemo`, `demoExpiresAt` on `User`)
+  - `client/src/__tests__/WorkspaceAndDemo.test.tsx` (remove demo test block)
+  - `client/e2e/demo-and-workspace.spec.ts` (delete or rewrite for normal account workspace E2E)
+
+#### Slack Clarification Output (Exact Locations to Remove / Preserve)
+- **Remove (Slack clarification drafting):**
+  - `server/src/schemas/analysisSchemas.ts` (`composeClarificationSchema`: change `channel: z.enum(['EMAIL', 'SLACK'])` → `z.literal('EMAIL')` or default `'EMAIL'`)
+  - `server/src/services/ai/composerService.ts` (remove `SLACK_SYSTEM_INSTRUCTION`, `slackDraftSchema`, `'SLACK'` branch)
+  - `server/src/services/ai/mockProvider.ts` (remove `CHANNEL === 'SLACK'` branch in `buildDeterministicComposerDraft`)
+  - `client/src/components/common/ClarificationComposerModal.tsx` (remove Slack tab/state/draft editor/copy UI)
+  - `server/tests/unit/composer.test.ts`, `server/tests/integration/composer.integration.test.ts`, `client/src/__tests__/ClarificationComposer.test.tsx` (remove Slack assertions, keep Email assertions)
+- **Preserve / Leave Unchanged:**
+  - `server/src/evaluation/*` & `server/benchmark-output/*` (historical Phase 4.2C benchmark evidence includes `COMPOSER_SLACK` — preserve historical artifacts intact)
+  - `server/src/services/ai/dependencyRules.ts` (Slack integration detection rule for analyzing client requirements mentioning Slack)
+  - `client/src/pages/DashboardPage.tsx:220` & `LandingPage.tsx:64` (incoming input-source examples like "paste emails, Slack messages"; optionally update `"Gemini AI structures them"` copy on `DashboardPage.tsx:220`)
+
+### 36.2 Feature B — Dedicated Workspace Overhaul (Two-Tier RBAC)
+
+#### Current Reusable Baseline
+- Existing single-tier project collaboration already exists:
+  - Models: `ProjectMember` (`OWNER | TEAM_MEMBER | CLIENT`), `ProjectInvitation` (SHA-256 `tokenHash`, expiry, revocation, single-account acceptance), `ProjectComment`, `ProjectDecision`.
+  - Auth helper: `server/src/services/collaborationAuthService.ts` (`resolveAnalysisAccess`).
+  - Endpoints: `/api/analyses/:id/workspace`, `/api/invitations/accept`.
+  - UI: `client/src/components/common/WorkspacePanel.tsx` (embedded in `ClarificationScopePage.tsx`), `client/src/pages/AcceptInvitePage.tsx` (`/invite/:token`).
+
+#### Conflicts with Approved Requirements
+1. **No first-class `Workspace` entity:** Currently, invitations and membership live directly on `Analysis` (`project` level). Users cannot belong to multiple workspaces or manage workspace-level membership independently from project access.
+2. **Project roles mismatch:** Current roles are `OWNER | TEAM_MEMBER | CLIENT` (missing `EDITOR` and `VIEWER`, and `CLIENT` needs renaming/mapping to `CLIENT_REVIEWER` with backward-compatible reads).
+3. **No join-request workflow or private/workspace visibility toggle:** `Analysis` has no `workspaceId` (`null` = private, `ObjectId` = shared with exactly one workspace).
+4. **Embedded UI only:** No `/workspaces` or `/workspaces/:workspaceId` route or sidebar navigation entry in `AppShell.tsx`.
+
+#### Required Schema & API Additions
+- **New Models:**
+  - `Workspace` (`name`, `slug`, `description`, `ownerId`, `createdAt`, `updatedAt`)
+  - `WorkspaceMember` (`workspaceId`, `userId`, `role: 'WORKSPACE_OWNER' | 'WORKSPACE_ADMIN' | 'WORKSPACE_MEMBER'`, `joinedAt`, unique `{ workspaceId, userId }`)
+  - `WorkspaceInvitation` (`workspaceId`, `tokenHash` unique, `role: 'WORKSPACE_ADMIN' | 'WORKSPACE_MEMBER'`, `expiresAt`, `revokedAt`, `acceptedBy`, `acceptedAt`)
+  - `WorkspaceJoinRequest` (`workspaceId`, `userId`, `status: 'PENDING' | 'APPROVED' | 'REJECTED'`, `reviewedBy`, `reviewedAt`, unique partial pending index)
+- **Updated Models:**
+  - `Analysis`: add optional `workspaceId?: ObjectId | null` (`default: null` → private; never auto-grants access to all workspace members).
+  - `ProjectMember`: expand role enum to `['PROJECT_OWNER', 'EDITOR', 'CLIENT_REVIEWER', 'VIEWER']` (support legacy aliases `'OWNER'`, `'TEAM_MEMBER'`, `'CLIENT'` during transition/migration script).
+- **Critical Authorization Invariant:**
+  - Membership in `WorkspaceMember` **NEVER** implies access to any `Analysis` in that workspace. Every analysis read/write/AI endpoint must require explicit ownership OR explicit `ProjectMember` record.
+- **New Routes:** `/api/workspaces` (CRUD), `/api/workspaces/:wid/members`, `/api/workspaces/:wid/invitations`, `/api/workspaces/:wid/join-requests`, `/api/workspaces/invitations/accept`.
+- **New Frontend Routes/Components:** `/workspaces` (`WorkspacesPage.tsx`), `/workspaces/:id` (`WorkspaceDetailPage.tsx`), sidebar link in `AppShell.tsx`, workspace selector & explicit member-grant UI in `WorkspacePanel.tsx`.
+
+### 36.3 Feature C — Gmail Clarification Workflow (Replacing `mailto:`)
+
+#### Current Baseline vs. Gap
+- `client/src/lib/mailto.ts` uses `buildMailtoUri()` (`mailto:` opens external desktop mail app, max 1900 chars, single `recipient` field).
+- `ClarificationComposerModal.tsx` has no To/CC/BCC chips, no workspace/project contact picker, and no private recent-recipients history.
+
+#### Required Schema, API & Frontend Changes
+- **New Models:**
+  - `ProjectContact` (`analysisId`, `name`, `email`, `createdBy`, unique `{ analysisId, email }`) — visible only to project members.
+  - `UserRecentRecipient` (`userId`, `email`, `lastUsedAt`, unique `{ userId, email }`) — strictly private to each user.
+- **API:** `GET/POST/DELETE /api/analyses/:id/contacts` (requires project access), `GET/POST /api/settings/recent-recipients` (strictly `req.user!.id`).
+- **Frontend (`client/src/lib/gmail.ts` replacing `mailto.ts`):**
+  - Build `https://mail.google.com/mail/?view=cm&fs=1&to=...&cc=...&bcc=...&su=...&body=...` opened via `window.open(url, '_blank', 'noopener,noreferrer')`.
+  - Support multiple `To`, `CC`, `BCC` email chips, contact suggestions from workspace members (if workspace project), project contacts, and private recent recipients, plus manual entry with optional "Save as project contact".
+  - Retain copy-to-clipboard and URL-length guard (`~2000+` chars warning to copy body if exceeded).
+  - Zero Gmail OAuth, zero direct sending, zero false "sent" indicator.
+
+### 36.4 Feature D — Per-User & Per-Analysis AI Model Selection
+
+#### Current Baseline vs. Gap
+- `server/src/config/env.ts` configures global `AI_PROVIDER` (`asi1` default) and `ASI_ONE_MODEL` (`asi1-mini` default).
+- `server/src/services/ai/geminiClient.ts` reads only global env vars; `Analysis` persists `aiProvider` (`'asi1' | 'gemini' | 'mock'`) but **no `aiModel`** field!
+- `UserSettings` (`server/src/models/UserSettings.ts`) stores only `theme` — no `defaultAiModel`.
+- `updateSettingsSchema` (`server/src/schemas/authSchemas.ts`) accepts only `theme` and `name`.
+
+#### Required Schema, API & Frontend Changes
+- **Supported Model IDs:** `'asi1-mini'` (default), `'asi1'`, `'asi1-ultra'`, `'gemini-3.5-flash-lite'`.
+- **Schema:**
+  - `UserSettings`: add `defaultAiModel: { type: String, enum: [...], default: 'asi1-mini' }`.
+  - `Analysis`: add `aiModel: { type: String, enum: [...], default: 'asi1-mini' }` (backward-compatible default for legacy records).
+- **Provider Abstraction (`geminiClient.ts`):**
+  - Accept optional `providerOverride` & `modelOverride` in `generateStructuredJson()` (never silently falling back across providers; throws `503 AI_NOT_CONFIGURED` if that model's server-side API key is missing).
+  - Mock mode (`AI_PROVIDER=mock` in non-prod) remains intact and ignores live keys.
+- **Permissions (Enforced Server-Side):**
+  - Private project (`workspaceId === null`): any authorized project member with access can change `aiModel`.
+  - Workspace project (`workspaceId !== null`): **only `PROJECT_OWNER`** can change `aiModel`; other members can view it.
+  - Triggering AI operations (`POST /analyses`, `/upload`, `/clarifications/compose`): `PROJECT_OWNER` and `EDITOR` only; `CLIENT_REVIEWER` and `VIEWER` receive `403`.
+- **Frontend:** Default model selector in `SettingsPage.tsx`; per-analysis model selector on `DashboardPage.tsx`, `RequirementAnalysisPage.tsx`, and `ClarificationScopePage.tsx` (read-only badge when user lacks permission). Update `"Gemini AI structures them"` copy in `DashboardPage.tsx:220`.
+
+### 36.5 Feature E — Guided Product Tour (11 Steps, 4 Chapters)
+
+#### Current Baseline
+- Zero onboarding/tour infrastructure exists today (`AppShell.tsx` has no Help trigger, `UserSettings` has no tour state).
+
+#### Required Architecture
+- **Schema (`UserSettings`):** add `tourState`: `{ completed: boolean, dismissed: boolean, currentChapter: number, currentStep: number, completedChapters: number[], updatedAt: Date }`.
+- **API:** extend `GET/PATCH /api/settings` (or `/api/settings/tour`) to persist progress per authenticated user.
+- **Frontend (`client/src/components/tour/`):**
+  - `tourConfig.ts` (11 steps across 4 chapters mapped to real `data-tour="..."` attributes in `AppShell`, `DashboardPage`, `RequirementAnalysisPage`, `ClarificationScopePage`, `WorkspacesPage`, `SettingsPage`).
+  - `TourProvider.tsx` & `SpotlightOverlay.tsx` (responsive spotlight card with Back, Next, Skip, Close; pauses at end of each chapter with persistent **Continue Tutorial** pill; chapter replay & restart via Help button in `AppShell` header).
+  - Auto-starts once after first successful login and dashboard readiness (when `!tourState.completed && !tourState.dismissed`).
+  - Zero fake/simulated projects created.
+
+### 36.6 Recommended Milestone Sequence & Dependencies
+1. **Milestone 1 — Remove Judge Demo & Slack Output + Update Model Catalog Copy** (lowest risk, clears obsolete paths before adding workspace/Gmail/tour).
+2. **Milestone 2 — AI Model Selection (Per-User Default + Per-Analysis + Role Guards)** (`UserSettings`, `Analysis.aiModel`, `geminiClient` override, `SettingsPage`, `DashboardPage`).
+3. **Milestone 3 — Workspace Overhaul (Two-Tier RBAC + Dedicated Pages)** (`Workspace`, `WorkspaceMember`, `WorkspaceInvitation`, `WorkspaceJoinRequest`, `Analysis.workspaceId`, new `ProjectMember` roles, `/workspaces` UI, explicit member-grant panel).
+4. **Milestone 4 — Gmail Clarification Workflow** (depends on Milestone 1 Slack removal & Milestone 3 workspace member contacts; adds `ProjectContact`, `UserRecentRecipient`, `client/src/lib/gmail.ts`, To/CC/BCC modal UI).
+5. **Milestone 5 — Guided Product Tour (11 Steps, 4 Chapters)** (must run **last** so `data-tour` targets point at final navigation, workspace, AI selector, and Gmail composer elements).
+6. **Milestone 6 — Full Integration, Security, Migration Script & Regression Verification** (single comprehensive test pass across all features + Atlas `createIndexes()` update).
+
+### 36.7 Key Risks & Migration Notes
+- **Legacy `ProjectMember` roles:** Existing documents use `OWNER`, `TEAM_MEMBER`, `CLIENT`. Map them cleanly in an additive migration helper (`OWNER→PROJECT_OWNER`, `TEAM_MEMBER→EDITOR`, `CLIENT→CLIENT_REVIEWER`) or accept both during read resolution before migrating.
+- **Historical `Analysis` records:** Existing records lack `workspaceId` (treated as `null` = private) and `aiModel` (inferred from `aiProvider`: `asi1→asi1-mini`, `gemini→gemini-3.5-flash-lite`).
+- **Two-tier isolation risk:** Never allow a `WorkspaceMember` query to bypass `ProjectMember` checks on `GET /api/analyses/:id`, `listAnalyses`, comments, decisions, or contacts.
+- **API key readiness:** Selecting `gemini-3.5-flash-lite` in production requires `GEMINI_API_KEY` to be configured on Render; if absent, fail cleanly with `503 AI_NOT_CONFIGURED` (never fall back silently).
+- **Atlas indexes:** New collections (`Workspace`, `WorkspaceMember`, `WorkspaceInvitation`, `WorkspaceJoinRequest`, `ProjectContact`, `UserRecentRecipient`) must be added to `server/src/scripts/createIndexes.ts` using `Model.createIndexes()`.
+
+### 36.8 Unresolved Questions for Review Before Milestone 1
+1. Should legacy `ProjectMember` roles (`OWNER`, `TEAM_MEMBER`, `CLIENT`) be migrated permanently in a one-off script, or accepted as aliases alongside the new enum?
+2. Should `CLIENT_REVIEWER` still be allowed to **answer** clarification questions (and persist `resolved` / `answer` text) directly on `ClarificationQuestion`, since today `questionController.ts` is owner-only?
+3. When opening Gmail Compose with a very long email draft (`> ~2,000` chars), should the button still open Gmail with a truncated-body warning + Copy button, or block opening and prompt Copy?
+4. Should any existing local/test `demo+*@briefready.local` users remain untouched in databases when Judge Demo code is removed?
+
+---
+
+## 37. Milestone 1 — Judge Demo Mode & Slack Clarification Removal
+
+**Branch:** `kavish` (based on `730131e`). No pushes performed; one scoped local commit created.
+
+### 37.1 Removal A — Judge Demo Mode
+- **Deleted files:**
+  - `server/src/controllers/demoController.ts`
+  - `server/src/routes/demoRoutes.ts`
+  - `client/e2e/demo-and-workspace.spec.ts`
+- **Backend changes:**
+  - `server/src/app.ts` — removed `demoRoutes` import and `/api/demo` route mount.
+  - `server/src/models/User.ts` — removed `isDemo` and `demoExpiresAt` schema fields/types.
+  - `server/src/middleware/auth.ts` — removed `isDemo demoExpiresAt` selection and demo-expiry check.
+  - `server/tests/integration/workspaceAndDemo.integration.test.ts` — removed judge demo session isolation test block; retained workspace/invitation/RBAC tests.
+- **Frontend changes:**
+  - `client/src/pages/AuthPages.tsx` — removed `Try Judge Demo` button, `handleTryDemo`, `demoLoading`, divider, and helper text.
+  - `client/src/contexts/AuthContext.tsx` — removed `DemoSessionResponse`, `startDemoSession`, and `isDemo` wiring.
+  - `client/src/components/layout/AppShell.tsx` — removed `Judge Demo Mode` banner, `resettingDemo`, `handleResetDemo`, and unused `api` import.
+  - `client/src/types/index.ts` — removed `isDemo` and `demoExpiresAt` on `User`.
+  - `client/src/__tests__/WorkspaceAndDemo.test.tsx` — removed demo login test and updated describe/test labels.
+- **Data preservation:** No database records were deleted, modified, or migrated. Any existing `demo+*@briefready.local` users and their analyses remain untouched in MongoDB; they simply receive no special demo-mode treatment in application code.
+
+### 37.2 Removal B — Slack Clarification Output
+- **Backend changes:**
+  - `server/src/schemas/analysisSchemas.ts` — narrowed `composeClarificationSchema.channel` to `z.literal('EMAIL').default('EMAIL')`.
+  - `server/src/services/ai/composerService.ts` — removed `SLACK_SYSTEM_INSTRUCTION`, `slackDraftSchema`, and the `SLACK` branch; narrowed `ComposerChannel` to `'EMAIL'`.
+  - `server/src/services/ai/mockProvider.ts` — removed the `CHANNEL === 'SLACK'` branch from `buildDeterministicComposerDraft`.
+  - `server/src/evaluation/benchmarkRunner.ts` — moved `slackDraftSchema` and `SLACK_SYSTEM_INSTRUCTION` locally as historical Phase 4.2C evaluation-only constants so production `composerService.ts` has zero Slack exports while the evaluation runner continues to compile cleanly.
+  - `server/tests/unit/composer.test.ts` — updated to assert `EMAIL` is accepted and `SLACK` is rejected.
+  - `server/tests/integration/composer.integration.test.ts` — updated to verify `POST /api/analyses/:id/clarifications/compose` rejects `channel: 'SLACK'` with HTTP `400`.
+- **Frontend changes:**
+  - `client/src/components/common/ClarificationComposerModal.tsx` — removed channel switcher, Slack state/handlers/editor/copy UI, and `Demo Mode · Mock AI` label; preserved Email draft generation, editing, overwrite confirmation, clipboard copy, and `mailto:` link.
+  - `client/src/__tests__/ClarificationComposer.test.tsx` — updated to Email-only and asserted Slack button is not rendered.
+  - `client/e2e/full.spec.ts` — updated composer E2E flow to Email-only.
+- **Preserved items:**
+  - Historical Phase 4.2C benchmark artifacts (`server/benchmark-output/` and `server/src/evaluation/`).
+  - Deterministic dependency engine Slack rule (`server/src/services/ai/dependencyRules.ts`).
+  - Input-source examples mentioning Slack messages (`client/src/pages/DashboardPage.tsx:220`, `client/src/pages/LandingPage.tsx:64`).
+
+### 37.3 Focused Verification Results
+- **Server:**
+  - `npm.cmd run typecheck` (`tsc --noEmit`): PASS
+  - `npm.cmd run build` (`tsc`): PASS
+  - `npx.cmd vitest run --fileParallelism=false --testTimeout=30000 tests/unit/composer.test.ts tests/unit/authSecurity.test.ts`: PASS (`composer.test.ts` 2/2, `authSecurity.test.ts` 4/4)
+  - `TEST_MONGODB_URI=mongodb://127.0.0.1:27017/briefready_test npx.cmd vitest run --fileParallelism=false --testTimeout=90000 tests/unit/corsAndCookies.test.ts tests/integration/composer.integration.test.ts tests/integration/workspaceAndDemo.integration.test.ts tests/integration/api.integration.test.ts`: PASS (4/4 files, 10/10 tests)
+    - Note: On the initial cold run of `corsAndCookies.test.ts`, the first test hit the 30s timeout during dynamic `import('../../src/app')` (63s); rerunning with `--testTimeout=90000` passed all 4 tests cleanly.
+- **Client:**
+  - `npm.cmd run typecheck` (`tsc -b`): PASS
+  - `npm.cmd run build` (`tsc -b && vite build`): PASS
+  - `npx.cmd vitest run --fileParallelism=false --pool=threads src/__tests__/ClarificationComposer.test.tsx src/__tests__/WorkspaceAndDemo.test.tsx`: PASS (2/2 files, 6/6 tests)

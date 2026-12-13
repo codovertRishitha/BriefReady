@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspacePanel } from '../components/common/WorkspacePanel';
 import { ToastProvider } from '../contexts/ToastContext';
 import { AcceptInvitePage } from '../pages/AcceptInvitePage';
-import { LoginPage } from '../pages/AuthPages';
 
 const mockGet = vi.fn();
 const mockPost = vi.fn();
@@ -19,7 +18,6 @@ vi.mock('../lib/api', () => ({
   },
 }));
 
-const mockStartDemoSession = vi.fn();
 let mockUser: { id: string; name: string; email: string } | null = {
   id: 'u1',
   name: 'Owner User',
@@ -32,7 +30,6 @@ vi.mock('../contexts/AuthContext', () => ({
     loading: false,
     login: vi.fn(),
     register: vi.fn(),
-    startDemoSession: mockStartDemoSession,
     logout: vi.fn(),
     refreshUser: vi.fn(),
   }),
@@ -46,7 +43,7 @@ vi.mock('../contexts/ThemeContext', () => ({
   }),
 }));
 
-describe('WorkspacePanel, AcceptInvitePage & Judge Demo UI', () => {
+describe('WorkspacePanel & AcceptInvitePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockUser = { id: 'u1', name: 'Owner User', email: 'owner@example.com' };
@@ -157,7 +154,7 @@ describe('WorkspacePanel, AcceptInvitePage & Judge Demo UI', () => {
     expect(screen.queryByRole('option', { name: /approve scope/i })).not.toBeInTheDocument();
   });
 
-  it('handles AcceptInvitePage acceptance and LoginPage Try Judge Demo button', async () => {
+  it('handles AcceptInvitePage acceptance', async () => {
     mockPost.mockResolvedValueOnce({ analysisId: 'a99', role: 'CLIENT' });
     const user = userEvent.setup();
 
@@ -174,21 +171,5 @@ describe('WorkspacePanel, AcceptInvitePage & Judge Demo UI', () => {
 
     await user.click(screen.getByRole('button', { name: /accept invitation/i }));
     expect(await screen.findByText('Joined Project')).toBeInTheDocument();
-
-    mockStartDemoSession.mockResolvedValueOnce('demo-a1');
-    render(
-      <ToastProvider>
-        <MemoryRouter initialEntries={['/login']}>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/analyses/:id/clarification" element={<div>Demo Loaded</div>} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    );
-
-    await user.click(screen.getByRole('button', { name: /try judge demo/i }));
-    expect(mockStartDemoSession).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText('Demo Loaded')).toBeInTheDocument();
   });
 });

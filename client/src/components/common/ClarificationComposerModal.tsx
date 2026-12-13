@@ -1,4 +1,4 @@
-import { Check, Copy, ExternalLink, Mail, MessageSquare, Sparkles } from 'lucide-react';
+import { Check, Copy, ExternalLink, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useToast } from '../../contexts/ToastContext';
 import { api } from '../../lib/api';
@@ -6,7 +6,7 @@ import { buildMailtoUri, formatEmailForClipboard } from '../../lib/mailto';
 import { ClarificationQuestion } from '../../types';
 import { Badge, Button, Modal } from '../ui/Primitives';
 
-export type ComposerChannel = 'EMAIL' | 'SLACK';
+export type ComposerChannel = 'EMAIL';
 
 interface ComposedDraftResponse {
   channel: ComposerChannel;
@@ -32,17 +32,12 @@ export function ClarificationComposerModal({
   const { toast } = useToast();
   const unresolvedQuestions = questions.filter((q) => !q.resolved);
 
-  const [channel, setChannel] = useState<ComposerChannel>('EMAIL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [recipient, setRecipient] = useState('');
 
-  // Independent per-channel draft state so switching tabs never corrupts the other draft
   const [emailSubject, setEmailSubject] = useState('');
   const [emailBody, setEmailBody] = useState('');
   const [emailDirty, setEmailDirty] = useState(false);
-
-  const [slackBody, setSlackBody] = useState('');
-  const [slackDirty, setSlackDirty] = useState(false);
 
   const [usedProvider, setUsedProvider] = useState<'asi1' | 'gemini' | 'mock' | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -66,9 +61,7 @@ export function ClarificationComposerModal({
     );
   };
 
-  const currentDirty = channel === 'EMAIL' ? emailDirty : slackDirty;
-  const hasCurrentDraft =
-    channel === 'EMAIL' ? Boolean(emailSubject || emailBody) : Boolean(slackBody);
+  const hasCurrentDraft = Boolean(emailSubject || emailBody);
 
   const executeGenerate = async () => {
     if (generatingRef.current) return;
@@ -86,21 +79,16 @@ export function ClarificationComposerModal({
       const draft = await api.post<ComposedDraftResponse>(
         `/analyses/${analysisId}/clarifications/compose`,
         {
-          channel,
+          channel: 'EMAIL',
           questionIds: selectedIds,
         }
       );
 
       setUsedProvider(draft.aiProvider);
-      if (channel === 'EMAIL') {
-        setEmailSubject(draft.subject || '');
-        setEmailBody(draft.body);
-        setEmailDirty(false);
-      } else {
-        setSlackBody(draft.body);
-        setSlackDirty(false);
-      }
-      toast(`${channel === 'EMAIL' ? 'Email' : 'Slack'} draft generated`);
+      setEmailSubject(draft.subject || '');
+      setEmailBody(draft.body);
+      setEmailDirty(false);
+      toast('Email draft generated');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to generate draft';
       setError(msg);
@@ -112,7 +100,7 @@ export function ClarificationComposerModal({
   };
 
   const handleGenerateClick = () => {
-    if (currentDirty && hasCurrentDraft) {
+    if (emailDirty && hasCurrentDraft) {
       setConfirmOverwrite(true);
       return;
     }
@@ -144,7 +132,7 @@ export function ClarificationComposerModal({
       open={open}
       onClose={onClose}
       title="Client-Ready Clarification Composer"
-      subtitle="Generate editable email or Slack drafts from unresolved questions. BriefReady never sends messages automatically."
+      subtitle="Generate editable email drafts from unresolved questions. BriefReady never sends messages automatically."
       maxWidth="max-w-2xl"
     >
       {unresolvedQuestions.length === 0 ? (
@@ -156,44 +144,11 @@ export function ClarificationComposerModal({
         </div>
       ) : (
         <div className="space-y-4">
-          {/* Channel Switcher */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-lg border border-line bg-surface-subtle p-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setChannel('EMAIL');
-                  setConfirmOverwrite(false);
-                  setError(null);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  channel === 'EMAIL'
-                    ? 'bg-surface-elevated text-ink shadow-sm'
-                    : 'text-ink-secondary hover:text-ink'
-                }`}
-              >
-                <Mail className="h-3.5 w-3.5" />
-                Email
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setChannel('SLACK');
-                  setConfirmOverwrite(false);
-                  setError(null);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  channel === 'SLACK'
-                    ? 'bg-surface-elevated text-ink shadow-sm'
-                    : 'text-ink-secondary hover:text-ink'
-                }`}
-              >
-                <MessageSquare className="h-3.5 w-3.5" />
-                Slack
-              </button>
+          {usedProvider === 'mock' && (
+            <div className="flex justify-end">
+              <Badge variant="amber">Mock AI</Badge>
             </div>
-            {usedProvider === 'mock' && <Badge variant="amber">Demo Mode · Mock AI</Badge>}
-          </div>
+          )}
 
           {/* Unresolved Questions Selection */}
           <div>
@@ -239,7 +194,7 @@ export function ClarificationComposerModal({
           {/* Generate & Overwrite Confirmation */}
           {confirmOverwrite ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-              <span>Replace your edited {channel === 'EMAIL' ? 'email' : 'Slack'} draft?</span>
+              <span>Replace your edited email draft?</span>
               <div className="flex items-center gap-2">
                 <Button size="sm" variant="secondary" onClick={() => setConfirmOverwrite(false)}>
                   Keep Edits
@@ -258,9 +213,7 @@ export function ClarificationComposerModal({
                 disabled={selectedIds.length === 0}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                {hasCurrentDraft
-                  ? `Regenerate ${channel === 'EMAIL' ? 'Email' : 'Slack'} Draft`
-                  : `Generate ${channel === 'EMAIL' ? 'Email' : 'Slack'} Draft`}
+                {hasCurrentDraft ? 'Regenerate Email Draft' : 'Generate Email Draft'}
               </Button>
             </div>
           )}
@@ -272,130 +225,90 @@ export function ClarificationComposerModal({
           )}
 
           {/* Email Draft Editor */}
-          {channel === 'EMAIL' && (
-            <div className="space-y-3 border-t border-line pt-3">
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
-                  Recipient Email <span className="text-ink-muted">(optional — for mailto link only)</span>
-                </label>
-                <input
-                  type="email"
-                  value={recipient}
-                  onChange={(e) => setRecipient(e.target.value)}
-                  placeholder="client@company.com"
-                  aria-label="Recipient email"
-                  className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink focus:border-brand-500 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
-                  Email Subject
-                </label>
-                <input
-                  type="text"
-                  value={emailSubject}
-                  onChange={(e) => {
-                    setEmailSubject(e.target.value);
-                    setEmailDirty(true);
-                  }}
-                  placeholder="Generated email subject will appear here..."
-                  aria-label="Email subject"
-                  className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink focus:border-brand-500 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
-                  Email Body
-                </label>
-                <textarea
-                  rows={8}
-                  value={emailBody}
-                  onChange={(e) => {
-                    setEmailBody(e.target.value);
-                    setEmailDirty(true);
-                  }}
-                  placeholder="Click Generate Email Draft to create a client-ready email..."
-                  aria-label="Email body"
-                  className="w-full rounded-lg border border-line bg-surface p-3 text-xs leading-relaxed text-ink focus:border-brand-500 focus:outline-none"
-                />
-              </div>
+          <div className="space-y-3 border-t border-line pt-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
+                Recipient Email <span className="text-ink-muted">(optional — for mailto link only)</span>
+              </label>
+              <input
+                type="email"
+                value={recipient}
+                onChange={(e) => setRecipient(e.target.value)}
+                placeholder="client@company.com"
+                aria-label="Recipient email"
+                className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink focus:border-brand-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
+                Email Subject
+              </label>
+              <input
+                type="text"
+                value={emailSubject}
+                onChange={(e) => {
+                  setEmailSubject(e.target.value);
+                  setEmailDirty(true);
+                }}
+                placeholder="Generated email subject will appear here..."
+                aria-label="Email subject"
+                className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink focus:border-brand-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
+                Email Body
+              </label>
+              <textarea
+                rows={8}
+                value={emailBody}
+                onChange={(e) => {
+                  setEmailBody(e.target.value);
+                  setEmailDirty(true);
+                }}
+                placeholder="Click Generate Email Draft to create a client-ready email..."
+                aria-label="Email body"
+                className="w-full rounded-lg border border-line bg-surface p-3 text-xs leading-relaxed text-ink focus:border-brand-500 focus:outline-none"
+              />
+            </div>
 
-              {hasCurrentDraft && mailtoResult.tooLong && (
-                <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                  This draft is too long for a reliable mailto: link. Please use Copy Email instead.
-                </p>
-              )}
+            {hasCurrentDraft && mailtoResult.tooLong && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                This draft is too long for a reliable mailto: link. Please use Copy Email instead.
+              </p>
+            )}
 
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={!hasCurrentDraft}
-                  onClick={() =>
-                    void handleCopy(
-                      formatEmailForClipboard(emailSubject, emailBody),
-                      'email',
-                      'Email draft copied to clipboard'
-                    )
-                  }
-                >
-                  {copiedKey === 'email' ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-500" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  Copy Email
-                </Button>
-                {hasCurrentDraft && !mailtoResult.tooLong && (
-                  <a
-                    href={mailtoResult.uri}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-600 px-3 text-xs font-medium text-white hover:bg-brand-700"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Open in Email App
-                  </a>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!hasCurrentDraft}
+                onClick={() =>
+                  void handleCopy(
+                    formatEmailForClipboard(emailSubject, emailBody),
+                    'email',
+                    'Email draft copied to clipboard'
+                  )
+                }
+              >
+                {copiedKey === 'email' ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
                 )}
-              </div>
-            </div>
-          )}
-
-          {/* Slack Draft Editor */}
-          {channel === 'SLACK' && (
-            <div className="space-y-3 border-t border-line pt-3">
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
-                  Slack Message
-                </label>
-                <textarea
-                  rows={8}
-                  value={slackBody}
-                  onChange={(e) => {
-                    setSlackBody(e.target.value);
-                    setSlackDirty(true);
-                  }}
-                  placeholder="Click Generate Slack Draft to create a concise Slack message..."
-                  aria-label="Slack message"
-                  className="w-full rounded-lg border border-line bg-surface p-3 text-xs leading-relaxed text-ink focus:border-brand-500 focus:outline-none"
-                />
-              </div>
-              <div className="flex justify-end">
-                <Button
-                  size="sm"
-                  disabled={!slackBody}
-                  onClick={() =>
-                    void handleCopy(slackBody, 'slack', 'Slack message copied to clipboard')
-                  }
+                Copy Email
+              </Button>
+              {hasCurrentDraft && !mailtoResult.tooLong && (
+                <a
+                  href={mailtoResult.uri}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-600 px-3 text-xs font-medium text-white hover:bg-brand-700"
                 >
-                  {copiedKey === 'slack' ? (
-                    <Check className="h-3.5 w-3.5" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  Copy Slack Message
-                </Button>
-              </div>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open in Email App
+                </a>
+              )}
             </div>
-          )}
+          </div>
         </div>
       )}
     </Modal>

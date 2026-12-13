@@ -336,8 +336,6 @@ export function buildDeterministicQuestionsAndScope(userPrompt: string) {
 }
 
 export function buildDeterministicComposerDraft(userPrompt: string): unknown {
-  const channelMatch = /CHANNEL:\s*(EMAIL|SLACK)/i.exec(userPrompt);
-  const channel = (channelMatch?.[1] || 'EMAIL').toUpperCase();
   const titleMatch = /PROJECT_TITLE:\s*(.+)/i.exec(userPrompt);
   const projectTitle = (titleMatch?.[1] || 'Your Project').trim();
   const questionsBlockMatch = /QUESTIONS:\s*([\s\S]*?)<\/CLARIFICATION_COMPOSER>/i.exec(userPrompt);
@@ -354,19 +352,6 @@ export function buildDeterministicComposerDraft(userPrompt: string): unknown {
       .split(/\s+—\s+Why it matters:/i)[0]
       .trim()
   );
-
-  if (channel === 'SLACK') {
-    return {
-      body: [
-        `Hey — quick check-in on *${projectTitle}* before we finalize scope.`,
-        'Could you confirm the items below when you have a moment?',
-        '',
-        ...cleanQuestions.map((q) => `• ${q}`),
-        '',
-        'No rush, just reply here whenever works and we will lock everything in.',
-      ].join('\n'),
-    };
-  }
 
   return {
     subject: `Quick clarifications for ${projectTitle}`,

@@ -161,7 +161,7 @@ export const syncBriefSchema = z.object({
 });
 
 export const composeClarificationSchema = z.object({
-  channel: z.enum(['EMAIL', 'SLACK']),
+  channel: z.literal('EMAIL').default('EMAIL'),
   questionIds: z
     .array(z.string().trim().min(1))
     .min(1, 'Select at least one unresolved question')

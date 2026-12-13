@@ -178,39 +178,4 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
       .send({ token: newInvite.body.data.inviteToken });
     expect(acceptRevoked.status).toBe(403);
   });
-
-  it('isolates multiple judge demo sessions from each other and from real users', async () => {
-    const realUser = await registerUser('Real User', 'real@example.com');
-    const realCreate = await realUser.agent.post('/api/analyses').send({
-      originalRequest:
-        'Private real user project with Stripe billing and confidential client requirements.',
-    });
-    expect(realCreate.status).toBe(201);
-    const realAnalysisId = realCreate.body.data.analysis.id as string;
-
-    const judgeA = request.agent(app);
-    const sessionA = await judgeA.post('/api/demo/session');
-    expect(sessionA.status).toBe(201);
-    expect(sessionA.body.data.isDemo).toBe(true);
-    const seededA = sessionA.body.data.seededAnalysisId as string;
-
-    const judgeB = request.agent(app);
-    const sessionB = await judgeB.post('/api/demo/session');
-    expect(sessionB.status).toBe(201);
-    const seededB = sessionB.body.data.seededAnalysisId as string;
-    expect(seededA).not.toBe(seededB);
-
-    // Judge A cannot access Judge B's project or real user's project
-    expect((await judgeA.get(`/api/analyses/${seededB}`)).status).toBe(403);
-    expect((await judgeA.get(`/api/analyses/${realAnalysisId}`)).status).toBe(403);
-
-    // Judge A CAN access & reset their own demo session
-    expect((await judgeA.get(`/api/analyses/${seededA}`)).status).toBe(200);
-    const resetA = await judgeA.post('/api/demo/reset');
-    expect(resetA.status).toBe(200);
-    expect(resetA.body.data.seededAnalysisId).toBeDefined();
-
-    // Real user CANNOT invoke demo reset
-    expect((await realUser.agent.post('/api/demo/reset')).status).toBe(403);
-  });
 });

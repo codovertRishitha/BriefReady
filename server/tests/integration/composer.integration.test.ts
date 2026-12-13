@@ -39,7 +39,7 @@ describe('Clarification Composer API (Integration, Mock AI Mode)', () => {
     };
   }
 
-  it('generates Email and Slack drafts strictly from selected unresolved questions', async () => {
+  it('generates Email draft from selected unresolved questions and rejects SLACK channel', async () => {
     const { agent, analysisId, questions } = await setupAnalysis();
     const firstQ = questions[0];
 
@@ -58,9 +58,7 @@ describe('Clarification Composer API (Integration, Mock AI Mode)', () => {
       .post(`/api/analyses/${analysisId}/clarifications/compose`)
       .send({ channel: 'SLACK', questionIds: [firstQ.id] });
 
-    expect(slackRes.status).toBe(200);
-    expect(slackRes.body.data.channel).toBe('SLACK');
-    expect(slackRes.body.data.body).toContain(firstQ.question);
+    expect(slackRes.status).toBe(400);
   });
 
   it('rejects invalid IDs, resolved questions, and non-owner requests', async () => {
