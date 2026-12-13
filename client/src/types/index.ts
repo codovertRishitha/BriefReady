@@ -8,6 +8,8 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  isDemo?: boolean;
+  demoExpiresAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

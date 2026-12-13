@@ -20,6 +20,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ClarificationComposerModal } from '../components/common/ClarificationComposerModal';
 import { ShareModal } from '../components/common/ShareModal';
+import { WorkspacePanel } from '../components/common/WorkspacePanel';
 import { AppShell } from '../components/layout/AppShell';
 import { Badge, Button, Card, Modal, Spinner } from '../components/ui/Primitives';
 import { useToast } from '../contexts/ToastContext';
@@ -1307,6 +1308,14 @@ export function ClarificationScopePage() {
       </section>
 
       {/* Add Question Modal */}
+      <WorkspacePanel
+        analysisId={analysis.id}
+        scopeItems={scopeItems}
+        onScopeUpdated={() => {
+          void api.get<AnalysisBundle>(`/analyses/${analysis.id}`).then((data) => setBundle(data));
+        }}
+      />
+
       <Modal
         open={addQOpen}
         onClose={() => setAddQOpen(false)}

@@ -902,3 +902,42 @@ flowchart LR
 - **Database Migration:** Additive only (`Analysis.aiProvider` enum adds `'asi1'`; new collections auto-created with indexes). Zero destructive changes to existing records.
 - **Post-Deploy Smoke Check:** `GET /api/health` → confirm `"status": "ok"` and `"aiProvider": "asi1"`.
 - **Rollback:** Set `AI_PROVIDER=gemini` (with `GEMINI_API_KEY`) on Render and restart, or redeploy previous commit `9fa58fb`.
+
+
+---
+
+## 34. Final Phase — Shared Workspace UI, Judge Demo UI & Release Verification
+
+**Completed Date:** December 13, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### 34.1 Frontend Features Implemented
+- **Shared Workspace Panel (`client/src/components/common/WorkspacePanel.tsx`, mounted in `ClarificationScopePage.tsx`):**
+  - Displays owner, members, roles (`OWNER | TEAM_MEMBER | CLIENT`), and active invitations with expiry/status.
+  - Owners can create `CLIENT` or `TEAM_MEMBER` invitation links, copy them, revoke pending invitations, and remove members.
+  - All participants can post and view timestamped comments.
+  - `OWNER` and `CLIENT` can approve/reject scope items (refreshing the checklist); `TEAM_MEMBER` sees only `DECISION_NOTE`.
+  - Defensive payload validation prevents rendering crashes on unexpected API responses.
+- **Invitation Acceptance Page (`client/src/pages/AcceptInvitePage.tsx`, route `/invite/:token`):**
+  - Validates token format, guides unauthenticated users to Sign in / Register, handles invalid/revoked/expired/reused errors, and redirects to `/analyses/:id/clarification` after acceptance.
+- **Judge Demo UI (`client/src/pages/AuthPages.tsx`, `AuthContext.tsx`, `AppShell.tsx`):**
+  - Visible **Try Judge Demo** button on `LoginPage` calls `POST /api/demo/session`, stores the restricted 2-hour demo session, and navigates directly to the isolated synthetic project.
+  - Compact **Judge Demo Mode** banner with **Reset Demo Data** (`POST /api/demo/reset`) is shown strictly for `user.isDemo === true`.
+
+### 34.2 Security Hardening
+- `server/src/middleware/auth.ts`: `requireAuth` now selects `isDemo` and `demoExpiresAt` and rejects expired demo sessions with `401 Unauthorized` even if a token outlived the expected window.
+- Invitation tokens remain SHA-256 hashed (`tokenHash`), single-account bound, expiring, and revocable. Raw tokens are never logged.
+
+### 34.3 Final Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests (`--fileParallelism=false --testTimeout=30000`) | **Passed** | 13 files |
+| `server` integration tests (`mongo:8.0`, `--testTimeout=30000`) | **Passed** | 6 files, 18 tests |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false --pool=threads`) | **Passed** | 7 files, 17 tests |
+| Playwright `e2e/smoke.spec.ts` | **Passed** | 1 passed (3.2s) |
+| Playwright `e2e/demo-and-workspace.spec.ts` | **Passed** | 1 passed (4.2s) |
+
+### 34.4 Rollback Note
+- **Prefer provider switch over older code rollback:** Because new analyses may persist `aiProvider: 'asi1'`, switching `AI_PROVIDER=gemini` (with `GEMINI_API_KEY`) on this release commit preserves full read/write compatibility with all documents. Rolling back to pre-Phase-4.2D code (`9fa58fb` or earlier) would reject `'asi1'` in Mongoose enum validation if those records are re-saved.
