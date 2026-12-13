@@ -6,6 +6,7 @@ import { env } from './config/env';
 import { errorHandler } from './middleware/errorHandler';
 import analysisRoutes from './routes/analysisRoutes';
 import authRoutes from './routes/authRoutes';
+import contactsRoutes from './routes/contactsRoutes';
 import settingsRoutes from './routes/settingsRoutes';
 import shareRoutes from './routes/shareRoutes';
 import workspaceRoutes from './routes/workspaceRoutes';
@@ -68,6 +69,7 @@ app.use('/api/analyses', analysisRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/shared', shareRoutes);
 app.use('/api/workspaces', workspacesRoutes);
+app.use('/api', contactsRoutes);
 app.use('/api', workspaceRoutes);
 
 app.use((_req, res) => {

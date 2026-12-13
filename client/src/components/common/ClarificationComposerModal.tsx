@@ -1,10 +1,21 @@
-import { Check, Copy, ExternalLink, Sparkles } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Check, Copy, ExternalLink, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '../../contexts/ToastContext';
 import { api } from '../../lib/api';
-import { buildMailtoUri, formatEmailForClipboard } from '../../lib/mailto';
+import {
+  buildGmailComposeUrl,
+  formatFullEmailForClipboard,
+  openGmailComposeWindow,
+} from '../../lib/gmail';
 import { ClarificationQuestion } from '../../types';
 import { Badge, Button, Modal } from '../ui/Primitives';
+import {
+  ProjectContactItem,
+  RecentRecipientItem,
+  RecipientPicker,
+  SelectedRecipient,
+  WorkspaceMemberContact,
+} from './RecipientPicker';
 
 export type ComposerChannel = 'EMAIL';
 
@@ -14,6 +25,12 @@ interface ComposedDraftResponse {
   body: string;
   aiProvider: 'asi1' | 'gemini' | 'mock';
   questionCount: number;
+}
+
+interface ContactsResponse {
+  projectContacts: ProjectContactItem[];
+  workspaceMembers: WorkspaceMemberContact[];
+  canManageContacts: boolean;
 }
 
 interface ClarificationComposerModalProps {
@@ -33,7 +50,12 @@ export function ClarificationComposerModal({
   const unresolvedQuestions = questions.filter((q) => !q.resolved);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [recipient, setRecipient] = useState('');
+  const [recipients, setRecipients] = useState<SelectedRecipient[]>([]);
+
+  const [projectContacts, setProjectContacts] = useState<ProjectContactItem[]>([]);
+  const [workspaceMembers, setWorkspaceMembers] = useState<WorkspaceMemberContact[]>([]);
+  const [recentRecipients, setRecentRecipients] = useState<RecentRecipientItem[]>([]);
+  const [canManageContacts, setCanManageContacts] = useState(false);
 
   const [emailSubject, setEmailSubject] = useState('');
   const [emailBody, setEmailBody] = useState('');
@@ -43,17 +65,35 @@ export function ClarificationComposerModal({
   const [generating, setGenerating] = useState(false);
   const generatingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [gmailNotice, setGmailNotice] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+
+  const loadContactSources = useCallback(async () => {
+    try {
+      const [contactsRes, recentRes] = await Promise.all([
+        api.get<ContactsResponse>(`/analyses/${analysisId}/contacts`),
+        api.get<RecentRecipientItem[]>('/contacts/recent'),
+      ]);
+      setProjectContacts(contactsRes?.projectContacts ?? []);
+      setWorkspaceMembers(contactsRes?.workspaceMembers ?? []);
+      setCanManageContacts(Boolean(contactsRes?.canManageContacts));
+      setRecentRecipients(Array.isArray(recentRes) ? recentRes : []);
+    } catch {
+      // Keep composer usable with manual entry even if contact lookup fails
+    }
+  }, [analysisId]);
 
   useEffect(() => {
     if (open) {
       setSelectedIds(unresolvedQuestions.map((q) => q.id));
       setError(null);
+      setGmailNotice(null);
       setConfirmOverwrite(false);
+      void loadContactSources();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, loadContactSources]);
 
   const toggleQuestion = (qId: string) => {
     setSelectedIds((prev) =>
@@ -73,6 +113,7 @@ export function ClarificationComposerModal({
     generatingRef.current = true;
     setGenerating(true);
     setError(null);
+    setGmailNotice(null);
     setConfirmOverwrite(false);
 
     try {
@@ -121,18 +162,81 @@ export function ClarificationComposerModal({
     }
   };
 
-  const mailtoResult = buildMailtoUri({
+  const handleSaveProjectContact = async (contact: {
+    name: string;
+    email: string;
+    organization?: string;
+  }) => {
+    const created = await api.post<ProjectContactItem>(
+      `/analyses/${analysisId}/contacts`,
+      contact
+    );
+    setProjectContacts((prev) => [...prev, created]);
+    toast('Saved to project contacts');
+  };
+
+  const handleDeleteProjectContact = async (contactId: string) => {
+    try {
+      await api.delete(`/analyses/${analysisId}/contacts/${contactId}`);
+      setProjectContacts((prev) => prev.filter((c) => c.id !== contactId));
+      toast('Project contact removed');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed to remove contact', 'error');
+    }
+  };
+
+  const recordRecent = async (items: Array<{ email: string; name: string }>) => {
+    if (items.length === 0) return;
+    try {
+      const updated = await api.post<RecentRecipientItem[]>('/contacts/recent', {
+        recipients: items,
+      });
+      if (Array.isArray(updated)) {
+        setRecentRecipients(updated);
+      }
+    } catch {
+      // Non-blocking
+    }
+  };
+
+  const gmailResult = buildGmailComposeUrl({
+    to: recipients.filter((r) => r.category === 'TO').map((r) => r.email),
+    cc: recipients.filter((r) => r.category === 'CC').map((r) => r.email),
+    bcc: recipients.filter((r) => r.category === 'BCC').map((r) => r.email),
     subject: emailSubject,
     body: emailBody,
-    recipient,
   });
+
+  const handleOpenInGmail = () => {
+    setError(null);
+    setGmailNotice(null);
+
+    const opened = openGmailComposeWindow(gmailResult.url);
+    if (!opened) {
+      const msg =
+        'Your browser blocked opening Gmail in a new tab. Please allow popups for BriefReady and try again.';
+      setError(msg);
+      toast(msg, 'error');
+      return;
+    }
+
+    if (recipients.length > 0) {
+      void recordRecent(recipients.map((r) => ({ email: r.email, name: r.name })));
+    }
+
+    const notice = gmailResult.bodyTooLong
+      ? 'Gmail opened with recipients and subject. Click "Copy Full Email" and paste the body into Gmail.'
+      : 'Your email is ready in Gmail. Review it and send it from Gmail.';
+    setGmailNotice(notice);
+    toast(notice, 'info');
+  };
 
   return (
     <Modal
       open={open}
       onClose={onClose}
       title="Client-Ready Clarification Composer"
-      subtitle="Generate editable email drafts from unresolved questions. BriefReady never sends messages automatically."
+      subtitle="Prepare an editable email draft, pick recipients, and open it in Gmail. BriefReady never sends emails."
       maxWidth="max-w-2xl"
     >
       {unresolvedQuestions.length === 0 ? (
@@ -173,7 +277,7 @@ export function ClarificationComposerModal({
                 </button>
               </div>
             </div>
-            <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-line bg-surface p-2">
+            <div className="max-h-32 space-y-1.5 overflow-y-auto rounded-lg border border-line bg-surface p-2">
               {unresolvedQuestions.map((q) => (
                 <label
                   key={q.id}
@@ -224,21 +328,29 @@ export function ClarificationComposerModal({
             </p>
           )}
 
+          {gmailNotice && (
+            <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+              {gmailNotice}
+            </p>
+          )}
+
+          {/* Recipient Picker (To / CC / BCC) */}
+          <div className="border-t border-line pt-3">
+            <RecipientPicker
+              selected={recipients}
+              onChange={setRecipients}
+              workspaceMembers={workspaceMembers}
+              projectContacts={projectContacts}
+              recentRecipients={recentRecipients}
+              canManageContacts={canManageContacts}
+              onSaveProjectContact={handleSaveProjectContact}
+              onDeleteProjectContact={handleDeleteProjectContact}
+              onRecipientPicked={(r) => void recordRecent([r])}
+            />
+          </div>
+
           {/* Email Draft Editor */}
           <div className="space-y-3 border-t border-line pt-3">
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
-                Recipient Email <span className="text-ink-muted">(optional — for mailto link only)</span>
-              </label>
-              <input
-                type="email"
-                value={recipient}
-                onChange={(e) => setRecipient(e.target.value)}
-                placeholder="client@company.com"
-                aria-label="Recipient email"
-                className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink focus:border-brand-500 focus:outline-none"
-              />
-            </div>
             <div>
               <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
                 Email Subject
@@ -260,7 +372,7 @@ export function ClarificationComposerModal({
                 Email Body
               </label>
               <textarea
-                rows={8}
+                rows={7}
                 value={emailBody}
                 onChange={(e) => {
                   setEmailBody(e.target.value);
@@ -272,10 +384,13 @@ export function ClarificationComposerModal({
               />
             </div>
 
-            {hasCurrentDraft && mailtoResult.tooLong && (
-              <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                This draft is too long for a reliable mailto: link. Please use Copy Email instead.
-              </p>
+            {hasCurrentDraft && gmailResult.bodyTooLong && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>
+                  This email body is too long to pass safely through the Gmail URL without truncation. Your complete draft is preserved here — click <strong>Copy Full Email</strong>, then paste the body into the Gmail window.
+                </span>
+              </div>
             )}
 
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -285,9 +400,9 @@ export function ClarificationComposerModal({
                 disabled={!hasCurrentDraft}
                 onClick={() =>
                   void handleCopy(
-                    formatEmailForClipboard(emailSubject, emailBody),
+                    formatFullEmailForClipboard(emailSubject, emailBody),
                     'email',
-                    'Email draft copied to clipboard'
+                    'Full email copied to clipboard'
                   )
                 }
               >
@@ -296,17 +411,16 @@ export function ClarificationComposerModal({
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
-                Copy Email
+                Copy Full Email
               </Button>
-              {hasCurrentDraft && !mailtoResult.tooLong && (
-                <a
-                  href={mailtoResult.uri}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-600 px-3 text-xs font-medium text-white hover:bg-brand-700"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  Open in Email App
-                </a>
-              )}
+              <Button
+                size="sm"
+                disabled={!hasCurrentDraft}
+                onClick={handleOpenInGmail}
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open in Gmail
+              </Button>
             </div>
           </div>
         </div>

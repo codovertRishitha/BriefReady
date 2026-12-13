@@ -1309,3 +1309,48 @@ flowchart LR
   - `npm.cmd run typecheck` (`tsc -b`): **PASS**
   - `npm.cmd run build` (`tsc -b && vite build`): **PASS**
   - `src/__tests__/AiModelSelection.test.tsx`: **PASS** (3/3 — Settings persistence, Dashboard default preselection & override, Workspace non-owner read-only explanation).
+
+---
+
+## 40. Milestone 4 — Gmail Clarification Workflow
+
+**Branch:** `kavish` (based on `6045527`). No pushes performed; one scoped local commit created.
+
+### 40.1 Architecture & New Models
+- **Project-scoped contacts (`server/src/models/ProjectContact.ts`):** stores `analysisId`, `name`, lowercase `email`, optional `organization`, `createdBy`, unique compound index `{ analysisId: 1, email: 1 }`.
+- **User-private recent recipients (`server/src/models/UserRecentRecipient.ts`):** stores `userId`, lowercase `email`, `name`, `lastUsedAt`. Strictly scoped to the authenticated user, bounded to `MAX_RECENT_RECIPIENTS_PER_USER = 20`, unique compound index `{ userId: 1, email: 1 }`, sorted index `{ userId: 1, lastUsedAt: -1 }`. **Never** stores email subjects or bodies.
+- **Indexes:** Added both models to `server/src/scripts/createIndexes.ts` (uses idempotent `createIndexes()`, never `syncIndexes()`).
+
+### 40.2 Backend APIs (`server/src/routes/contactsRoutes.ts`, `contactsController.ts`)
+- `GET /api/analyses/:id/contacts` — requires `resolveAnalysisAccess`. Returns `projectContacts` (project-only), `workspaceMembers` (only if `analysis.workspaceId` is non-null; minimal `{ userId, name, email, workspaceRole }`, never exposes project content), and `canManageContacts`.
+- `POST /api/analyses/:id/contacts` — requires `canEditRequirements` (`PROJECT_OWNER | EDITOR`), validates email, returns `409` on duplicate.
+- `PATCH /api/analyses/:id/contacts/:contactId` & `DELETE /api/analyses/:id/contacts/:contactId` — scoped to `{ _id, analysisId }`, prevents cross-project access (`404`).
+- `GET /api/contacts/recent` & `POST /api/contacts/recent` — strictly scoped to `req.user!.id`, strips any extra fields via Zod, deduplicates, trims beyond 20 entries.
+
+### 40.3 Gmail Web Compose Handoff & Long-Draft Handling
+- New helper `client/src/lib/gmail.ts`:
+  - Uses `https://mail.google.com/mail/?view=cm&fs=1` with URL-encoded `to`, `cc`, `bcc`, `su`, and `body`.
+  - Cross-category deduplication: `To` takes precedence over `CC`, `CC` over `BCC`.
+  - Conservative URL threshold: `MAX_GMAIL_URL_LENGTH = 2000`.
+  - When the complete encoded URL exceeds `2000` chars: **never** silently truncates the body; omits `body` from the URL while keeping recipients and subject, displays a clear warning, and instructs the user to use **Copy Full Email**.
+  - Opens Gmail via `window.open(url, '_blank', 'noopener,noreferrer')`, handling popup blocking explicitly.
+  - BriefReady **never** sends emails, never uses `mailto:`, and never displays false "Sent" / "Delivered" statuses.
+
+### 40.4 Recipient Picker & Composer UX
+- New `client/src/components/common/RecipientPicker.tsx` supporting **To / CC / BCC**, search across **Project Contacts**, **Workspace Members** (workspace-associated analyses only), and **Your Recent Recipients** (private), plus **Manual Recipient** entry with **Use once** or **Save as project contact**.
+- Updated `client/src/components/common/ClarificationComposerModal.tsx` to integrate `RecipientPicker`, preserve editable draft state across recipient changes and Gmail handoffs, copy full untruncated email, and record recent recipients only on actual selection or Gmail handoff.
+
+### 40.5 Focused Verification Results
+- **Server:**
+  - `npm.cmd run typecheck` (`tsc --noEmit`): **PASS**
+  - `npm.cmd run build` (`tsc`): **PASS**
+  - `tests/integration/gmailContacts.integration.test.ts`: **PASS** (2/2 — isolation, role boundaries, workspace non-member `403`, cross-project `404`, duplicate `409`, invalid email `400`, private recent recipients bounded to 20 with zero subject/body persisted)
+- **Client:**
+  - `npm.cmd run typecheck` (`tsc -b`): **PASS**
+  - `npm.cmd run build` (`tsc -b && vite build`): **PASS**
+  - `src/__tests__/GmailComposer.test.tsx`: **PASS** (3/3 — URL encoding/dedupe/threshold, recipient picker/Gmail new tab/draft preservation/popup block, long-draft warning + Copy Full Email)
+  - `src/__tests__/ClarificationComposer.test.tsx`: **PASS** (3/3)
+
+### 40.6 Deployment Notes
+- Run `npm run db:indexes` manually against MongoDB Atlas to create indexes for `ProjectContact` and `UserRecentRecipient` before deploying.
+- No Gmail OAuth credentials or email-service environment variables are required.

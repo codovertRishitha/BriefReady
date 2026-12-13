@@ -5,12 +5,14 @@ import { Analysis } from '../models/Analysis';
 import { ClarificationQuestion } from '../models/ClarificationQuestion';
 import { ProjectAccessRequest } from '../models/ProjectAccessRequest';
 import { ProjectComment } from '../models/ProjectComment';
+import { ProjectContact } from '../models/ProjectContact';
 import { ProjectDecision } from '../models/ProjectDecision';
 import { ProjectInvitation } from '../models/ProjectInvitation';
 import { ProjectMember } from '../models/ProjectMember';
 import { ScopeItem } from '../models/ScopeItem';
 import { ShareLink } from '../models/ShareLink';
 import { User } from '../models/User';
+import { UserRecentRecipient } from '../models/UserRecentRecipient';
 import { UserSettings } from '../models/UserSettings';
 import { Workspace } from '../models/Workspace';
 import { WorkspaceInvitation } from '../models/WorkspaceInvitation';
@@ -28,6 +30,7 @@ async function main(): Promise<void> {
   const models = [
     User,
     UserSettings,
+    UserRecentRecipient,
     Workspace,
     WorkspaceMember,
     WorkspaceInvitation,
@@ -39,6 +42,7 @@ async function main(): Promise<void> {
     ProjectMember,
     ProjectInvitation,
     ProjectAccessRequest,
+    ProjectContact,
     ProjectComment,
     ProjectDecision,
   ];
