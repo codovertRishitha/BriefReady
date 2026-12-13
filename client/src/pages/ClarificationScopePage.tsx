@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  ArrowRight,
   ArrowRightCircle,
   Check,
   CheckSquare,
@@ -21,8 +22,8 @@ import {
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ClarificationComposerModal } from '../components/common/ClarificationComposerModal';
+import { ProjectWorkflowNav } from '../components/common/ProjectWorkflowNav';
 import { ShareModal } from '../components/common/ShareModal';
-import { WorkspacePanel } from '../components/common/WorkspacePanel';
 import { AppShell } from '../components/layout/AppShell';
 import { Badge, Button, Card, Modal, Spinner } from '../components/ui/Primitives';
 import { useAuth } from '../contexts/AuthContext';
@@ -30,7 +31,6 @@ import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
 import {
   AnalysisBundle,
-  BriefSyncResult,
   ClarificationQuestion,
   PriorityLevel,
   ScopeItem,
@@ -79,20 +79,8 @@ export function ClarificationScopePage() {
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [questionTab, setQuestionTab] = useState<'ACTIVE' | 'DELETED'>('ACTIVE');
-  const [briefDraft, setBriefDraft] = useState('');
-  const [savingBrief, setSavingBrief] = useState(false);
-  const [briefDirty, setBriefDirty] = useState(false);
-  const [syncState, setSyncState] = useState<
-    'idle' | 'syncing' | 'synced' | 'manual_override' | 'failed'
-  >('idle');
-  const [syncError, setSyncError] = useState<string | null>(null);
   const syncTimerRef = useRef<number | null>(null);
   const syncSeqRef = useRef(0);
-  const briefDirtyRef = useRef(false);
-
-  useEffect(() => {
-    briefDirtyRef.current = briefDirty;
-  }, [briefDirty]);
 
   useEffect(() => {
     return () => {
@@ -102,51 +90,6 @@ export function ClarificationScopePage() {
     };
   }, []);
 
-  const buildBriefMarkdown = (b: AnalysisBundle) => {
-    const a = b.analysis;
-    const coreSelected = b.scopeItems.filter((s) => !s.isOptionalRecommendation && s.selected);
-    const optionalAll = b.scopeItems.filter((s) => s.isOptionalRecommendation);
-    return [
-      `# Project Brief: ${a.projectTitle}`,
-      '',
-      `## Project Overview`,
-      a.originalRequest,
-      '',
-      `## Confirmed Requirements`,
-      ...(a.confirmedRequirements.length > 0
-        ? a.confirmedRequirements.map((r) => `- **${r.title}**: ${r.description}`)
-        : ['- None explicitly confirmed yet']),
-      '',
-      `## Unresolved Decisions & Missing Information`,
-      ...(a.missingInformation.length > 0
-        ? a.missingInformation.map((m) => `- **${m.decision}** (${m.priority}): ${m.whyItMatters}`)
-        : ['- No missing decisions flagged']),
-      '',
-      `## Clarification Questions`,
-      ...(b.questions.length > 0
-        ? b.questions.map(
-            (q, i) =>
-              `${i + 1}. [${q.priority}] ${q.question}${q.resolved ? ' *(Resolved)*' : ''}`
-          )
-        : ['- None']),
-      '',
-      `## Selected Core Scope`,
-      ...(coreSelected.length > 0
-        ? coreSelected.map((s) => `- **${s.title}**: ${s.description}`)
-        : ['- No core scope items selected']),
-      '',
-      `## Optional / Excluded Features (Not Included in Confirmed Scope)`,
-      ...(optionalAll.length > 0
-        ? optionalAll.map((s) => `- **${s.title}**: ${s.description}`)
-        : ['- None']),
-      '',
-      `## Important Assumptions Requiring Approval`,
-      ...(a.assumptionAnalysis.length > 0
-        ? a.assumptionAnalysis.map((as) => `- ${as.explanation}`)
-        : ['- None flagged']),
-    ].join('\n');
-  };
-
   useEffect(() => {
     if (!id) return;
     setLoading(true);
@@ -154,18 +97,6 @@ export function ClarificationScopePage() {
       .get<AnalysisBundle>(`/analyses/${id}`)
       .then((data) => {
         setBundle(data);
-        setBriefDraft(data.analysis.finalBrief?.trim() || buildBriefMarkdown(data));
-        setBriefDirty(false);
-        if (data.analysis.briefSyncStatus === 'FAILED') {
-          setSyncState('failed');
-          setSyncError(data.analysis.briefLastError || 'Brief synchronization failed.');
-        } else if (data.analysis.briefManualOverride) {
-          setSyncState('manual_override');
-          setSyncError(null);
-        } else {
-          setSyncState('synced');
-          setSyncError(null);
-        }
       })
       .catch((err) => {
         toast(err instanceof Error ? err.message : 'Failed to load brief', 'error');
@@ -201,87 +132,19 @@ export function ClarificationScopePage() {
     if (syncTimerRef.current !== null) {
       window.clearTimeout(syncTimerRef.current);
     }
-    setSyncState('syncing');
-    setSyncError(null);
     const seq = ++syncSeqRef.current;
 
     syncTimerRef.current = window.setTimeout(async () => {
       try {
         const refreshed = await api.get<AnalysisBundle>(`/analyses/${analysis.id}`);
         if (seq !== syncSeqRef.current) return;
-
         setBundle((prev) =>
           prev ? { ...prev, analysis: refreshed.analysis } : refreshed
         );
-
-        if (refreshed.analysis.briefSyncStatus === 'FAILED') {
-          setSyncState('failed');
-          setSyncError(refreshed.analysis.briefLastError || 'Brief synchronization failed.');
-          return;
-        }
-
-        if (refreshed.analysis.briefManualOverride || briefDirtyRef.current) {
-          setSyncState('manual_override');
-          return;
-        }
-
-        if (refreshed.analysis.finalBrief) {
-          setBriefDraft(refreshed.analysis.finalBrief);
-        }
-        setSyncState('synced');
-      } catch (err) {
-        if (seq !== syncSeqRef.current) return;
-        setSyncState('failed');
-        setSyncError(
-          err instanceof Error ? err.message : 'Failed to refresh synchronized brief'
-        );
+      } catch {
+        // Non-blocking background refresh
       }
     }, 150);
-  };
-
-  const syncBriefFromServer = async (force = false) => {
-    setSyncState('syncing');
-    setSyncError(null);
-    const seq = ++syncSeqRef.current;
-    try {
-      const result = await api.post<BriefSyncResult>(
-        `/analyses/${analysis.id}/brief/sync`,
-        { force }
-      );
-      if (seq !== syncSeqRef.current) return;
-
-      if (result.analysis) {
-        setBundle((prev) =>
-          prev ? { ...prev, analysis: result.analysis! } : prev
-        );
-        if (force || (!result.analysis.briefManualOverride && !briefDirtyRef.current)) {
-          setBriefDraft(result.analysis.finalBrief || '');
-          setBriefDirty(false);
-        }
-      }
-
-      if (result.status === 'FAILED') {
-        setSyncState('failed');
-        setSyncError(result.error || 'Brief synchronization failed.');
-        toast(result.error || 'Failed to synchronize brief', 'error');
-        return;
-      }
-
-      if (result.status === 'MANUAL_OVERRIDE' && !force) {
-        setSyncState('manual_override');
-        toast('Manual brief edits preserved');
-        return;
-      }
-
-      setSyncState('synced');
-      toast(force ? 'Brief regenerated and saved' : 'Brief synchronized');
-    } catch (err) {
-      if (seq !== syncSeqRef.current) return;
-      const msg = err instanceof Error ? err.message : 'Failed to synchronize brief';
-      setSyncState('failed');
-      setSyncError(msg);
-      toast(msg, 'error');
-    }
   };
 
   // --- Question Handlers ---
@@ -351,36 +214,6 @@ export function ClarificationScopePage() {
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to update priority', 'error');
     }
-  };
-
-  const handleSaveBrief = async () => {
-    setSavingBrief(true);
-    try {
-      const updated = await api.patch<AnalysisBundle['analysis']>(`/analyses/${analysis.id}`, {
-        finalBrief: briefDraft,
-        briefManualOverride: true,
-      });
-      setBundle((prev) => (prev ? { ...prev, analysis: updated } : prev));
-      setBriefDirty(false);
-      setSyncState('manual_override');
-      setSyncError(null);
-      toast('Final project brief saved');
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Failed to save brief', 'error');
-    } finally {
-      setSavingBrief(false);
-    }
-  };
-
-  const handleExportBrief = () => {
-    const blob = new Blob([briefDraft], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${analysis.projectTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-brief.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast('Project brief exported as Markdown');
   };
 
   const handleAddQuestion = async (e: React.FormEvent) => {
@@ -653,7 +486,7 @@ export function ClarificationScopePage() {
   return (
     <AppShell
       title={analysis.projectTitle}
-      subtitle="Step 2 of 2 — Clarification Questions & Scope Checklist"
+      subtitle="Step 2 of 3 — Clarification Questions & Scope Checklist"
       actions={
         <div className="flex items-center gap-2">
           <Link to={`/analyses/${analysis.id}/requirements`}>
@@ -666,22 +499,19 @@ export function ClarificationScopePage() {
             <Share2 className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Share Brief</span>
           </Button>
+          <Link to={`/analyses/${analysis.id}/brief`}>
+            <Button size="sm">
+              <span className="hidden sm:inline">Final Project Brief</span>
+              <span className="sm:hidden">Brief</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          </Link>
         </div>
       }
     >
       {/* Step Navigation */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="inline-flex rounded-xl border border-line bg-surface-elevated p-1">
-          <Link
-            to={`/analyses/${analysis.id}/requirements`}
-            className="rounded-lg px-3.5 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink transition-colors"
-          >
-            1. Requirement Analysis
-          </Link>
-          <span className="rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-medium text-white">
-            2. Clarification & Scope
-          </span>
-        </div>
+        <ProjectWorkflowNav analysisId={analysis.id} active="clarification" />
       </div>
 
       {/* SECTION A — AI-GENERATED CLARIFICATION QUESTIONS */}
@@ -1389,95 +1219,7 @@ export function ClarificationScopePage() {
         </div>
       </section>
 
-      {/* SECTION C — EDITABLE FINAL PROJECT BRIEF */}
-      <section className="mt-10">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-semibold text-ink">
-                Section C — Final Project Brief
-              </h2>
-              {analysis.aiProvider === 'mock' && (
-                <Badge variant="amber">Demo Mode · Mock AI</Badge>
-              )}
-              {syncState === 'syncing' && <Badge variant="brand">Synchronizing brief…</Badge>}
-              {syncState === 'synced' && <Badge variant="green">Brief up to date</Badge>}
-              {syncState === 'manual_override' && (
-                <Badge variant="amber">Manual edits preserved</Badge>
-              )}
-              {syncState === 'failed' && <Badge variant="red">Sync failed</Badge>}
-            </div>
-            <p className="mt-0.5 text-xs text-ink-secondary">
-              {syncState === 'manual_override'
-                ? 'Your manual brief edits are preserved. Click Replace with Latest to sync from current questions & scope.'
-                : syncState === 'failed'
-                ? syncError || 'Failed to synchronize brief. Your question and scope edits remain saved.'
-                : 'Automatically stays synchronized with saved requirements, questions, and scope.'}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {syncState === 'failed' && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void syncBriefFromServer(false)}
-              >
-                Retry Sync
-              </Button>
-            )}
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={syncState === 'syncing'}
-              onClick={() => void syncBriefFromServer(true)}
-            >
-              {syncState === 'manual_override' ? 'Replace with Latest' : 'Regenerate Brief'}
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void copyText(briefDraft, 'final-brief', 'Final brief copied')}
-            >
-              {copiedId === 'final-brief' ? (
-                <Check className="h-3.5 w-3.5 text-emerald-500" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-              Copy Brief
-            </Button>
-            <Button variant="secondary" size="sm" onClick={handleExportBrief}>
-              <Download className="h-3.5 w-3.5" />
-              Export .md
-            </Button>
-            <Button size="sm" onClick={() => void handleSaveBrief()} loading={savingBrief}>
-              Save Brief
-            </Button>
-          </div>
-        </div>
-        <Card className="p-4">
-          <textarea
-            rows={14}
-            value={briefDraft}
-            onChange={(e) => {
-              setBriefDraft(e.target.value);
-              setBriefDirty(true);
-              setSyncState('manual_override');
-            }}
-            aria-label="Editable final project brief"
-            className="w-full rounded-lg border border-line bg-surface p-3.5 font-mono text-xs leading-relaxed text-ink focus:border-brand-500 focus:outline-none"
-          />
-        </Card>
-      </section>
-
       {/* Add Question Modal */}
-      <WorkspacePanel
-        analysisId={analysis.id}
-        scopeItems={scopeItems}
-        onScopeUpdated={() => {
-          void api.get<AnalysisBundle>(`/analyses/${analysis.id}`).then((data) => setBundle(data));
-        }}
-      />
-
       <Modal
         open={addQOpen}
         onClose={() => setAddQOpen(false)}

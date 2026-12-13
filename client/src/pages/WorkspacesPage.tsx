@@ -1,11 +1,12 @@
-import { ArrowRight, Building2, Link2, Plus, Users, FolderLock } from 'lucide-react';
+import { ArrowRight, Building2, FolderLock, Link2, Plus, Trash2, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
 import { Badge, Button, Card, Modal } from '../components/ui/Primitives';
+import { Select } from '../components/ui/Select';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
-import { WorkspaceRole, WorkspaceSummaryItem } from '../types';
+import { AnalysisSummary, WorkspaceRole, WorkspaceSummaryItem } from '../types';
 
 function roleBadgeVariant(role: WorkspaceRole): 'green' | 'brand' | 'amber' {
   if (role === 'WORKSPACE_OWNER') return 'green';
@@ -19,6 +20,11 @@ function roleLabel(role: WorkspaceRole): string {
   return 'Member';
 }
 
+interface PendingInvite {
+  email: string;
+  role: 'WORKSPACE_MEMBER' | 'WORKSPACE_ADMIN';
+}
+
 export function WorkspacesPage() {
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -27,9 +33,18 @@ export function WorkspacesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // 4-step Create Workspace Wizard state
   const [createOpen, setCreateOpen] = useState(false);
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3 | 4>(1);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [eligibleProjects, setEligibleProjects] = useState<AnalysisSummary[]>([]);
+  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<'WORKSPACE_MEMBER' | 'WORKSPACE_ADMIN'>(
+    'WORKSPACE_MEMBER'
+  );
+  const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
   const [creating, setCreating] = useState(false);
 
   const [joinOpen, setJoinOpen] = useState(false);
@@ -52,11 +67,52 @@ export function WorkspacesPage() {
     void loadWorkspaces();
   }, [loadWorkspaces]);
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const openCreateWizard = async () => {
+    setWizardStep(1);
+    setName('');
+    setDescription('');
+    setSelectedProjectIds([]);
+    setPendingInvites([]);
+    setInviteEmail('');
+    setCreateOpen(true);
+
+    // Load eligible PRIVATE projects only (exclude projects already attached to a workspace)
+    try {
+      const list = await api.get<AnalysisSummary[]>('/analyses?sort=updated');
+      setEligibleProjects(
+        Array.isArray(list) ? list.filter((p) => !p.workspaceId) : []
+      );
+    } catch {
+      setEligibleProjects([]);
+    }
+  };
+
+  const toggleProject = (projectId: string) => {
+    setSelectedProjectIds((prev) =>
+      prev.includes(projectId) ? prev.filter((id) => id !== projectId) : [...prev, projectId]
+    );
+  };
+
+  const addPendingInvite = () => {
+    const clean = inviteEmail.trim().toLowerCase();
+    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      toast('Enter a valid email address', 'error');
+      return;
+    }
+    if (pendingInvites.some((i) => i.email === clean)) {
+      toast('This email is already queued for invitation', 'error');
+      return;
+    }
+    setPendingInvites((prev) => [...prev, { email: clean, role: inviteRole }]);
+    setInviteEmail('');
+  };
+
+  const handleCreate = async () => {
+    if (creating) return;
     const trimmed = name.trim();
     if (trimmed.length < 2) {
       toast('Workspace name must be at least 2 characters', 'error');
+      setWizardStep(1);
       return;
     }
     setCreating(true);
@@ -64,11 +120,24 @@ export function WorkspacesPage() {
       const created = await api.post<WorkspaceSummaryItem>('/workspaces', {
         name: trimmed,
         description: description.trim(),
+        initialProjectIds: selectedProjectIds,
       });
+
+      // Dispatch optional email invitations sequentially without blocking workspace creation
+      for (const inv of pendingInvites) {
+        try {
+          await api.post(`/workspaces/${created.id}/invitations`, {
+            email: inv.email,
+            role: inv.role,
+            expiresInHours: 72,
+          });
+        } catch {
+          toast(`Workspace created, but failed to invite ${inv.email}`, 'error');
+        }
+      }
+
       toast('Workspace created');
       setCreateOpen(false);
-      setName('');
-      setDescription('');
       navigate(`/workspaces/${created.id}`);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to create workspace', 'error');
@@ -82,7 +151,6 @@ export function WorkspacesPage() {
     const raw = joinInput.trim();
     if (!raw) return;
 
-    // Accept full URL or raw token
     const inviteMatch = raw.match(/\/workspaces\/invite\/([^/?#]+)/);
     if (inviteMatch) {
       navigate(`/workspaces/invite/${inviteMatch[1]}`);
@@ -96,6 +164,8 @@ export function WorkspacesPage() {
     navigate(`/workspaces/join/${raw}`);
   };
 
+  const stepLabels = ['1. Details', '2. Add Projects', '3. Invite Members', '4. Review'];
+
   return (
     <AppShell
       title="Workspaces"
@@ -106,7 +176,7 @@ export function WorkspacesPage() {
             <Link2 className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Join with Link</span>
           </Button>
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
+          <Button size="sm" onClick={() => void openCreateWizard()}>
             <Plus className="h-3.5 w-3.5" />
             <span>New Workspace</span>
           </Button>
@@ -132,7 +202,7 @@ export function WorkspacesPage() {
             Create a workspace to organize team members and selectively share projects — workspace membership never automatically exposes private projects.
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <Button size="sm" onClick={() => void openCreateWizard()}>
               <Plus className="h-3.5 w-3.5" />
               Create Workspace
             </Button>
@@ -181,50 +251,211 @@ export function WorkspacesPage() {
         </div>
       )}
 
+      {/* 4-Step Guided Workspace Creation Modal */}
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Create Workspace"
-        subtitle="Workspace membership is separate from project access. You stay in control of who can see each project."
+        subtitle="Workspace membership is separate from project access. Only explicitly selected private projects will be associated."
+        maxWidth="max-w-xl"
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                wizardStep === 1 ? setCreateOpen(false) : setWizardStep((s) => (s - 1) as 1 | 2 | 3 | 4)
+              }
+            >
+              {wizardStep === 1 ? 'Cancel' : 'Back'}
+            </Button>
+            {wizardStep < 4 ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  if (wizardStep === 1 && name.trim().length < 2) {
+                    toast('Workspace name must be at least 2 characters', 'error');
+                    return;
+                  }
+                  setWizardStep((s) => (s + 1) as 1 | 2 | 3 | 4);
+                }}
+              >
+                Next
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                loading={creating}
+                onClick={() => void handleCreate()}
+              >
+                Create Workspace
+              </Button>
+            )}
+          </div>
+        }
       >
-        <form onSubmit={(e) => void handleCreate(e)} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-secondary">
-              Workspace Name
-            </label>
-            <input
-              type="text"
-              required
-              minLength={2}
-              maxLength={120}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Acme Product Studio"
-              className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-brand-500 focus:outline-none"
-            />
+        {/* Stepper */}
+        <div className="mb-4 flex flex-wrap gap-1.5">
+          {stepLabels.map((lbl, idx) => {
+            const stepNum = (idx + 1) as 1 | 2 | 3 | 4;
+            return (
+              <span
+                key={lbl}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${
+                  wizardStep === stepNum
+                    ? 'bg-brand-600 text-white'
+                    : wizardStep > stepNum
+                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                    : 'bg-surface-subtle text-ink-muted'
+                }`}
+              >
+                {lbl}
+              </span>
+            );
+          })}
+        </div>
+
+        {wizardStep === 1 && (
+          <div className="space-y-4">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-ink-secondary">
+                Workspace Name
+              </label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={120}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Acme Product Studio"
+                className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-brand-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-ink-secondary">
+                Description <span className="text-ink-muted">(optional)</span>
+              </label>
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="What projects or teams collaborate here?"
+                className="w-full rounded-lg border border-line bg-surface p-3 text-sm text-ink focus:border-brand-500 focus:outline-none"
+              />
+            </div>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-secondary">
-              Description <span className="text-ink-muted">(optional)</span>
-            </label>
-            <textarea
-              rows={3}
-              maxLength={500}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="What projects or teams collaborate here?"
-              className="w-full rounded-lg border border-line bg-surface p-3 text-sm text-ink focus:border-brand-500 focus:outline-none"
-            />
+        )}
+
+        {wizardStep === 2 && (
+          <div className="space-y-3 text-xs">
+            <p className="text-ink-secondary">
+              Optionally associate your eligible <strong>private</strong> projects. Projects already belonging to another workspace are excluded and never transferred silently.
+            </p>
+            {eligibleProjects.length === 0 ? (
+              <div className="rounded-lg border border-line bg-surface-subtle/50 p-4 text-center text-ink-muted">
+                No eligible private projects found. You can skip this step and add projects later.
+              </div>
+            ) : (
+              <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1">
+                {eligibleProjects.map((p) => (
+                  <label
+                    key={p.id}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2 hover:bg-surface-subtle"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={selectedProjectIds.includes(p.id)}
+                        onChange={() => toggleProject(p.id)}
+                        className="rounded border-line text-brand-600 focus:ring-brand-500"
+                      />
+                      <span className="truncate font-medium text-ink">{p.projectTitle}</span>
+                    </div>
+                    <Badge variant="neutral">{p.status}</Badge>
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={creating}>
-              Create Workspace
-            </Button>
+        )}
+
+        {wizardStep === 3 && (
+          <div className="space-y-3 text-xs">
+            <p className="text-ink-secondary">
+              Invite members by email now, or skip and invite later. Joining a workspace never grants automatic access to its projects.
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="email"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="teammate@company.com"
+                className="flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink"
+              />
+              <div className="w-full sm:w-44">
+                <Select<'WORKSPACE_MEMBER' | 'WORKSPACE_ADMIN'>
+                  size="sm"
+                  ariaLabel="Member role"
+                  value={inviteRole}
+                  onChange={setInviteRole}
+                  options={[
+                    { value: 'WORKSPACE_MEMBER', label: 'Workspace Member' },
+                    { value: 'WORKSPACE_ADMIN', label: 'Workspace Admin' },
+                  ]}
+                />
+              </div>
+              <Button type="button" size="sm" variant="secondary" onClick={addPendingInvite}>
+                Add
+              </Button>
+            </div>
+            {pendingInvites.length > 0 && (
+              <div className="space-y-1.5">
+                {pendingInvites.map((inv) => (
+                  <div
+                    key={inv.email}
+                    className="flex items-center justify-between rounded-lg border border-line px-3 py-1.5"
+                  >
+                    <div>
+                      <span className="font-medium text-ink">{inv.email}</span>{' '}
+                      <span className="text-ink-muted">({inv.role.replace('WORKSPACE_', '')})</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingInvites((prev) => prev.filter((i) => i.email !== inv.email))
+                      }
+                      className="text-ink-muted hover:text-rose-500"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-        </form>
+        )}
+
+        {wizardStep === 4 && (
+          <div className="space-y-3 text-xs">
+            <div className="rounded-lg border border-line bg-surface-subtle/50 p-3 space-y-1">
+              <p className="font-semibold text-ink">{name.trim()}</p>
+              <p className="text-ink-secondary">{description.trim() || 'No description'}</p>
+            </div>
+            <div className="rounded-lg border border-line p-3">
+              <p className="font-medium text-ink">
+                Existing private projects to associate: {selectedProjectIds.length}
+              </p>
+              <p className="mt-1 font-medium text-ink">
+                Invitations queued: {pendingInvites.length}
+              </p>
+            </div>
+          </div>
+        )}
       </Modal>
 
       <Modal

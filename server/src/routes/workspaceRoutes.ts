@@ -3,6 +3,8 @@ import {
   acceptInvitation,
   addComment,
   createInvitation,
+  deleteComment,
+  editComment,
   getWorkspaceSummary,
   grantWorkspaceMemberAccess,
   recordDecision,
@@ -28,6 +30,8 @@ router.post('/analyses/:id/workspace/access-requests/:requestId/review', reviewP
 router.post('/analyses/:id/workspace/invitations', createInvitation);
 router.delete('/analyses/:id/workspace/invitations/:inviteId', revokeInvitation);
 router.post('/analyses/:id/workspace/comments', addComment);
+router.patch('/analyses/:id/workspace/comments/:commentId', editComment);
+router.delete('/analyses/:id/workspace/comments/:commentId', deleteComment);
 router.post('/analyses/:id/workspace/decisions', recordDecision);
 
 export default router;

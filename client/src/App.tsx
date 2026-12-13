@@ -7,8 +7,10 @@ import { AcceptInvitePage } from './pages/AcceptInvitePage';
 import { LoginPage, RegisterPage } from './pages/AuthPages';
 import { ClarificationScopePage } from './pages/ClarificationScopePage';
 import { DashboardPage } from './pages/DashboardPage';
+import { FinalBriefPage } from './pages/FinalBriefPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { LandingPage } from './pages/LandingPage';
+import { ProjectCollaborationPage } from './pages/ProjectCollaborationPage';
 import { RequirementAnalysisPage } from './pages/RequirementAnalysisPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SharedBriefPage } from './pages/SharedBriefPage';
@@ -90,6 +92,22 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <ClarificationScopePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/analyses/:id/brief"
+                element={
+                  <ProtectedRoute>
+                    <FinalBriefPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/analyses/:id/collaboration"
+                element={
+                  <ProtectedRoute>
+                    <ProjectCollaborationPage />
                   </ProtectedRoute>
                 }
               />

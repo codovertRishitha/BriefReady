@@ -2,6 +2,7 @@ import { Cpu } from 'lucide-react';
 import { AI_MODEL_OPTIONS, getAiModelOption } from '../../lib/aiModels';
 import { AiModelId } from '../../types';
 import { cn } from '../ui/Primitives';
+import { Select } from '../ui/Select';
 
 interface AiModelSelectorProps {
   value: AiModelId;
@@ -68,20 +69,18 @@ export function AiModelSelector({
         <Cpu className="h-3.5 w-3.5 text-brand-500" />
         {label}
       </label>
-      <select
+      <Select<AiModelId>
         id={id}
-        aria-label={label}
+        ariaLabel={label}
         value={value}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.value as AiModelId)}
-        className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink focus:border-brand-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        {AI_MODEL_OPTIONS.map((opt) => (
-          <option key={opt.id} value={opt.id}>
-            {opt.displayName} ({opt.id}) — {opt.providerLabel}
-          </option>
-        ))}
-      </select>
+        onChange={onChange}
+        options={AI_MODEL_OPTIONS.map((opt) => ({
+          value: opt.id,
+          label: `${opt.displayName} (${opt.id}) — ${opt.providerLabel}`,
+          description: opt.description,
+        }))}
+      />
       <p className="mt-1 text-[11px] text-ink-muted">{selected.description}</p>
     </div>
   );

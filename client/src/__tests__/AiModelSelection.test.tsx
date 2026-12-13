@@ -81,10 +81,11 @@ describe('Milestone 3 — AI Model Selection UI', () => {
       </MemoryRouter>
     );
 
-    const select = await screen.findByLabelText(/ai model for this analysis/i);
-    await waitFor(() => expect(select).toHaveValue('asi1'));
+    const select = await screen.findByRole('combobox', { name: /ai model for this analysis/i });
+    await waitFor(() => expect(select).toHaveTextContent('ASI:One (asi1)'));
 
-    await user.selectOptions(select, 'gemini-3.5-flash-lite');
+    await user.click(select);
+    await user.click(screen.getByRole('option', { name: /gemini \(gemini-3\.5-flash-lite\)/i }));
     await user.type(
       screen.getByLabelText(/informal client request/i),
       'Build a SaaS dashboard with authentication and billing.'

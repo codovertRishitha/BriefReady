@@ -6,6 +6,7 @@ import {
   buildGmailComposeUrl,
   formatFullEmailForClipboard,
   openGmailComposeWindow,
+  stripMarkdownForEmail,
 } from '../../lib/gmail';
 import { ClarificationQuestion } from '../../types';
 import { Badge, Button, Modal } from '../ui/Primitives';
@@ -199,12 +200,14 @@ export function ClarificationComposerModal({
     }
   };
 
+  const plainBody = stripMarkdownForEmail(emailBody);
+
   const gmailResult = buildGmailComposeUrl({
     to: recipients.filter((r) => r.category === 'TO').map((r) => r.email),
     cc: recipients.filter((r) => r.category === 'CC').map((r) => r.email),
     bcc: recipients.filter((r) => r.category === 'BCC').map((r) => r.email),
-    subject: emailSubject,
-    body: emailBody,
+    subject: stripMarkdownForEmail(emailSubject),
+    body: plainBody,
   });
 
   const handleOpenInGmail = () => {
@@ -238,6 +241,35 @@ export function ClarificationComposerModal({
       title="Client-Ready Clarification Composer"
       subtitle="Prepare an editable email draft, pick recipients, and open it in Gmail. BriefReady never sends emails."
       maxWidth="max-w-2xl"
+      footer={
+        unresolvedQuestions.length > 0 ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!hasCurrentDraft}
+              onClick={() =>
+                void handleCopy(
+                  formatFullEmailForClipboard(stripMarkdownForEmail(emailSubject), plainBody),
+                  'email',
+                  'Full email copied to clipboard'
+                )
+              }
+            >
+              {copiedKey === 'email' ? (
+                <Check className="h-3.5 w-3.5 text-emerald-500" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              Copy Full Email
+            </Button>
+            <Button size="sm" disabled={!hasCurrentDraft} onClick={handleOpenInGmail}>
+              <ExternalLink className="h-3.5 w-3.5" />
+              Open in Gmail
+            </Button>
+          </div>
+        ) : undefined
+      }
     >
       {unresolvedQuestions.length === 0 ? (
         <div className="rounded-xl border border-line bg-surface-subtle/50 p-6 text-center">
@@ -392,36 +424,6 @@ export function ClarificationComposerModal({
                 </span>
               </div>
             )}
-
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!hasCurrentDraft}
-                onClick={() =>
-                  void handleCopy(
-                    formatFullEmailForClipboard(emailSubject, emailBody),
-                    'email',
-                    'Full email copied to clipboard'
-                  )
-                }
-              >
-                {copiedKey === 'email' ? (
-                  <Check className="h-3.5 w-3.5 text-emerald-500" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-                Copy Full Email
-              </Button>
-              <Button
-                size="sm"
-                disabled={!hasCurrentDraft}
-                onClick={handleOpenInGmail}
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                Open in Gmail
-              </Button>
-            </div>
           </div>
         </div>
       )}

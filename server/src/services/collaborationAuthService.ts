@@ -72,7 +72,7 @@ function buildAccessResult(
     canEditRequirements: isOwner || isEditor,
     canTriggerAi: isOwner || isEditor,
     canAnswerQuestions: isOwner || isEditor || isClientReviewer,
-    canApproveScope: isOwner || isClientReviewer,
+    canApproveScope: isOwner || isEditor || isClientReviewer,
     canComment: isOwner || isEditor || isClientReviewer,
     canDeleteProject: isOwner,
     // Private analyses: all authorized members can change model.

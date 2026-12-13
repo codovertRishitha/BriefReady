@@ -132,26 +132,42 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
       .send({ role: 'CLIENT' });
     expect(clientInviteAttempt.status).toBe(403);
 
-    // Team member can comment, but CANNOT approve scope or invite members
+    // Editor can approve scope and comment (Phase 5 Section 3.3), but CANNOT invite members
     const memberApproveAttempt = await member.agent
       .post(`/api/analyses/${analysisId}/workspace/decisions`)
       .send({
         decisionType: 'SCOPE_APPROVAL',
         scopeItemId,
-        summary: 'Unauthorized approval attempt.',
+        summary: 'Editor scope approval.',
       });
-    expect(memberApproveAttempt.status).toBe(403);
+    expect(memberApproveAttempt.status).toBe(201);
 
     const memberComment = await member.agent
       .post(`/api/analyses/${analysisId}/workspace/comments`)
       .send({ targetType: 'SCOPE', targetId: scopeItemId, body: 'API work estimated at 3 days.' });
     expect(memberComment.status).toBe(201);
 
+    // Editor can edit their own comment (sets editedAt)
+    const editRes = await member.agent
+      .patch(`/api/analyses/${analysisId}/workspace/comments/${memberComment.body.data.id}`)
+      .send({ body: 'API work estimated at 4 days.' });
+    expect(editRes.status).toBe(200);
+    expect(editRes.body.data.editedAt).toBeTruthy();
+
+    // Client cannot delete Editor's comment (403)
+    expect(
+      (
+        await client.agent.delete(
+          `/api/analyses/${analysisId}/workspace/comments/${memberComment.body.data.id}`
+        )
+      ).status
+    ).toBe(403);
+
     // Owner sees workspace summary and removes member
     const summaryRes = await owner.agent.get(`/api/analyses/${analysisId}/workspace`);
     expect(summaryRes.status).toBe(200);
     expect(summaryRes.body.data.comments).toHaveLength(2);
-    expect(summaryRes.body.data.decisions).toHaveLength(1);
+    expect(summaryRes.body.data.decisions).toHaveLength(2);
     const memberRecord = (summaryRes.body.data.members as Array<{ id: string; role: string }>).find(
       (m) => m.role === 'EDITOR'
     )!;

@@ -16,9 +16,11 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AiModelSelector } from '../components/common/AiModelSelector';
+import { ProjectWorkflowNav } from '../components/common/ProjectWorkflowNav';
 import { ShareModal } from '../components/common/ShareModal';
 import { AppShell } from '../components/layout/AppShell';
 import { Badge, Button, Card, Modal, Spinner } from '../components/ui/Primitives';
+import { Select } from '../components/ui/Select';
 import { useToast } from '../contexts/ToastContext';
 import { DEFAULT_AI_MODEL, getAiModelOption } from '../lib/aiModels';
 import { api } from '../lib/api';
@@ -331,7 +333,7 @@ export function RequirementAnalysisPage() {
   return (
     <AppShell
       title={analysis.projectTitle}
-      subtitle="Step 1 of 2 — Requirement Analysis & Risk Detection"
+      subtitle="Step 1 of 3 — Requirement Analysis & Risk Detection"
       actions={
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={() => void handleCopyAnalysis()}>
@@ -353,18 +355,8 @@ export function RequirementAnalysisPage() {
       }
     >
       {/* Step Navigation & Title Bar */}
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="inline-flex rounded-xl border border-line bg-surface-elevated p-1 self-start">
-          <span className="rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-medium text-white">
-            1. Requirement Analysis
-          </span>
-          <Link
-            to={`/analyses/${analysis.id}/clarification`}
-            className="rounded-lg px-3.5 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink transition-colors"
-          >
-            2. Clarification & Scope
-          </Link>
-        </div>
+      <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <ProjectWorkflowNav analysisId={analysis.id} active="requirements" />
 
         <div className="flex flex-wrap items-center gap-2.5">
           {editingTitle ? (
@@ -391,16 +383,19 @@ export function RequirementAnalysisPage() {
 
           <Badge variant="brand">Model: {activeModelOption.displayName}</Badge>
 
-          <select
-            value={analysis.status}
-            onChange={(e) => void handleStatusChange(e.target.value as AnalysisStatus)}
-            className="rounded-lg border border-line bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink focus:border-brand-500 focus:outline-none"
-            aria-label="Project brief status"
-          >
-            <option value="DRAFT">Status: Draft</option>
-            <option value="IN_REVIEW">Status: In Review</option>
-            <option value="READY">Status: Ready</option>
-          </select>
+          <div className="w-40">
+            <Select<AnalysisStatus>
+              size="sm"
+              ariaLabel="Project brief status"
+              value={analysis.status}
+              onChange={(val) => void handleStatusChange(val)}
+              options={[
+                { value: 'DRAFT', label: 'Status: Draft' },
+                { value: 'IN_REVIEW', label: 'Status: In Review' },
+                { value: 'READY', label: 'Status: Ready' },
+              ]}
+            />
+          </div>
         </div>
       </div>
 

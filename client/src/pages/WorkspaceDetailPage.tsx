@@ -18,6 +18,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
 import { Badge, Button, Card } from '../components/ui/Primitives';
+import { Select } from '../components/ui/Select';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
@@ -458,20 +459,18 @@ export function WorkspaceDetailPage() {
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {data.permissions.canTransferOwnership && !isOwnerRow ? (
-                      <select
-                        aria-label={`Role for ${m.user?.name}`}
-                        value={m.role}
-                        onChange={(e) =>
-                          void handleRoleChange(
-                            m.id,
-                            e.target.value as 'WORKSPACE_ADMIN' | 'WORKSPACE_MEMBER'
-                          )
-                        }
-                        className="rounded-lg border border-line bg-surface px-2 py-1 text-xs text-ink"
-                      >
-                        <option value="WORKSPACE_MEMBER">Member</option>
-                        <option value="WORKSPACE_ADMIN">Admin</option>
-                      </select>
+                      <div className="w-32">
+                        <Select<'WORKSPACE_ADMIN' | 'WORKSPACE_MEMBER'>
+                          size="sm"
+                          ariaLabel={`Role for ${m.user?.name}`}
+                          value={m.role as 'WORKSPACE_ADMIN' | 'WORKSPACE_MEMBER'}
+                          onChange={(next) => void handleRoleChange(m.id, next)}
+                          options={[
+                            { value: 'WORKSPACE_MEMBER', label: 'Member' },
+                            { value: 'WORKSPACE_ADMIN', label: 'Admin' },
+                          ]}
+                        />
+                      </div>
                     ) : (
                       <Badge variant={isOwnerRow ? 'green' : 'brand'}>
                         {m.role.replace('WORKSPACE_', '')}

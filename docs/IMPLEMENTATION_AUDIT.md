@@ -1360,3 +1360,63 @@ flowchart LR
 - **Fix (`client/src/lib/gmail.ts`):** `openGmailComposeWindow()` now synchronously calls `window.open('about:blank', '_blank')` inside the user click handler, verifies `!win || win.closed || typeof win.closed === 'undefined'`, immediately severs `win.opener = null`, and navigates via `win.location.replace(url)` (with `location.href` fallback).
 - **Security preserved:** Gmail never retains access to the BriefReady window through `window.opener`; no `mailto:`, OAuth, or email sending was introduced; URL encoding, threshold, and draft preservation remain unchanged.
 - **Verification:** `client` `npm.cmd run typecheck` **PASS**, `npm.cmd run build` **PASS**, `src/__tests__/GmailComposer.test.tsx` **PASS** (3/3 — verified `about:blank` open, `fakePopup.opener === null`, `location.replace` to Gmail URL, no false popup warning, and genuine `null` return triggers popup-blocked warning). Note: automated unit tests run in jsdom rather than live Chrome; interactive manual Chrome smoke test recommended before release.
+
+---
+
+## 41. Phase 5 — Frontend UX Restructuring & Polish
+
+**Branch:** `kavish` (based on `797cc74`). No pushes performed; one scoped local commit created.
+
+### 41.1 Three-Stage Analysis Workflow & Separate Project Collaboration
+- New shared navigation `client/src/components/common/ProjectWorkflowNav.tsx` separates:
+  1. `1. Requirement Analysis` (`/analyses/:id/requirements`)
+  2. `2. Clarification & Scope` (`/analyses/:id/clarification`) — now contains Section A (Clarification Questions) + Section B (Scope Checklist) only.
+  3. `3. Final Project Brief` (`/analyses/:id/brief`, new `FinalBriefPage.tsx`)
+  - Separate non-numbered destination: `Project Collaboration` (`/analyses/:id/collaboration`, new `ProjectCollaborationPage.tsx`).
+
+### 41.2 Dedicated Project Collaboration Page (`/analyses/:id/collaboration`)
+- Three tabs accessible to all project members (backend + UI enforce role boundaries):
+  1. **Access & Members** (single scrollable page with 4 sections, no subtabs):
+     - A. Project Visibility & Workspace Association (Private vs single Workspace + direct workspace link)
+     - B. Project Members (roles, owner management)
+     - C. Pending Invitations & Workspace Grants (direct workspace member grants, external invite links, Pending/Accepted/Expired/Revoked status, role descriptions, revoke)
+     - D. Project Access Requests (pending requests with Approve + role selector / Reject)
+  2. **Discussion** — chronological comment feed with author, timestamp, **Edited** indicator (`editedAt`), edit/delete for own comments, and `PROJECT_OWNER` moderation delete; `VIEWER` read-only.
+  3. **Decisions** — separate append-only decision-history timeline supporting `SCOPE_APPROVAL`, `SCOPE_REJECTION`, `DECISION_NOTE`, and `supersedesId` (visually marking superseded entries without deleting/editing history). Updated `collaborationAuthService.ts` so `PROJECT_OWNER`, `EDITOR`, and `CLIENT_REVIEWER` can record/approve scope decisions while `VIEWER` remains read-only.
+
+### 41.3 Workspace Creation Wizard (`client/src/pages/WorkspacesPage.tsx`)
+- Upgraded `Create Workspace` modal into a 4-step guided flow:
+  1. **Details** (name, description)
+  2. **Add Projects** (checkbox list of user's eligible private projects only; projects already in another workspace are excluded and never transferred silently; backed by `initialProjectIds` in `POST /api/workspaces`)
+  3. **Invite Members** (optional email invitations with role)
+  4. **Review & Create** (summary before single-submit creation)
+
+### 41.4 Final Project Brief Preview / Edit & Gmail Plain-Text Sanitization
+- `FinalBriefPage.tsx` defaults to **Preview Mode** using safe zero-dependency JSX renderer `client/src/components/common/MarkdownPreview.tsx` (zero `dangerouslySetInnerHTML`, no XSS).
+- **Edit Markdown** mode preserves unsaved edits across mode switches and keeps Copy Brief, Export `.md`, Regenerate/Sync, and Save Brief intact.
+- Added `stripMarkdownForEmail()` in `client/src/lib/gmail.ts` so composed emails copied or handed off to Gmail do not expose literal `**bold**` or `## heading` markers.
+
+### 41.5 Image Input Removal
+- Removed `.png`, `.jpg`, `.jpeg`, `.webp` and OCR processing from `server/src/services/documentParserService.ts` and `client/src/pages/DashboardPage.tsx`. PDF, DOCX, TXT, and plain text remain supported.
+- Removed obsolete `server/tests/unit/imageParser.test.ts` and `server/tests/helpers/syntheticTextPng.ts`; updated `documentParser.test.ts` and `upload.integration.test.ts` to verify image rejection (`400 UNSUPPORTED_FILE_TYPE`).
+
+### 41.6 Shared Custom `Select` & Modal Scrolling Fix
+- New `client/src/components/ui/Select.tsx` styled like the account dropdown (`bg-surface-elevated`, `border-line`, `rounded-xl`, `shadow-card`), portal-rendered to `document.body` with viewport-aware positioning (smart upward flip, horizontal clamping, keyboard `ArrowDown`/`ArrowUp`/`Enter`/`Escape`, click-outside) so menus never clip inside modals/scroll containers. Applied across `AiModelSelector`, `RequirementAnalysisPage`, `WorkspaceDetailPage`, `ProjectCollaborationPage`, and `WorkspacesPage`.
+- Upgraded `Modal` in `client/src/components/ui/Primitives.tsx` with `100dvh`/`100vh` height caps, `flex-col` layout, non-shrinking header, `flex-1 min-h-0 overflow-y-auto overscroll-contain` body, optional sticky `footer`, `Escape` handling, and `document.body.style.overflow` scroll locking.
+- `ClarificationComposerModal.tsx` now places **Copy Full Email** and **Open in Gmail** in the sticky `footer`, keeping header and actions reachable even when **Add Recipients** expands.
+
+### 41.7 Focused Verification Results
+- **Server:**
+  - `npm.cmd run typecheck`: **PASS**
+  - `npm.cmd run build`: **PASS**
+  - `tests/integration/workspaceAndDemo.integration.test.ts`: **PASS** (1/1 — updated for Phase 5 `EDITOR` decision permission + comment edit/delete moderation)
+  - `tests/integration/upload.integration.test.ts`: **PASS** (4/4 — TXT, PDF, DOCX, unsupported `.png` rejected with `400`)
+  - `tests/unit/documentParser.test.ts`: **PASS** (7/7)
+- **Client:**
+  - `npm.cmd run typecheck`: **PASS**
+  - `npm.cmd run build`: **PASS** (`tsc -b && vite build`)
+  - `src/__tests__/Phase5Ux.test.tsx`: **PASS** (6/6 — `MarkdownPreview` XSS safety, `stripMarkdownForEmail`, `Select` keyboard/portal, `Modal` body scroll lock & sticky footer, `ProjectWorkflowNav`, `FinalBriefPage` Preview/Edit preservation)
+  - `src/__tests__/AiModelSelection.test.tsx`: **PASS** (3/3)
+  - `src/__tests__/GmailComposer.test.tsx`: **PASS** (3/3)
+  - `src/__tests__/ClarificationAnswers.test.tsx`: **PASS** (2/2)
+- **Browser / Playwright note:** Real-browser Playwright E2E regression was not executed in Phase 5 (reserved for the final integrated regression milestone; `client/e2e/full.spec.ts` should be updated in that final milestone for the new 3-stage `/analyses/:id/brief` route).

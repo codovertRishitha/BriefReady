@@ -21,7 +21,7 @@ import { AiModelId, AnalysisBundle, AnalysisSummary, UserSettings } from '../typ
 const EXAMPLE_REQUEST =
   'Build a modern e-commerce website for my clothing brand. It should have product pages, payment integration and an admin panel. I need it ASAP. I will provide the logo.';
 
-const ALLOWED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.png', '.jpg', '.jpeg', '.webp'];
+const ALLOWED_EXTENSIONS = ['.pdf', '.docx', '.txt'];
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 
 function formatFileSize(bytes: number): string {
@@ -92,7 +92,7 @@ export function DashboardPage() {
     const lowerName = file.name.toLowerCase();
     const isAllowedExt = ALLOWED_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
     if (!isAllowedExt) {
-      setError('Unsupported file format. Please upload a PDF, DOCX, TXT, PNG, JPEG, or WEBP file.');
+      setError('Unsupported file format. Please upload a PDF, DOCX, or TXT file.');
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
@@ -271,12 +271,12 @@ export function DashboardPage() {
               <div>
                 <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <label className="block text-xs font-medium text-ink-secondary">
-                    Or Upload a Document or Image <span className="text-ink-muted">(PDF, DOCX, TXT, PNG, JPEG, WEBP · max 5 MB)</span>
+                    Or Upload a Document <span className="text-ink-muted">(PDF, DOCX, TXT · max 5 MB)</span>
                   </label>
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,image/png,image/jpeg,image/webp"
+                    accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
                     onChange={handleFileChange}
                     aria-label="Upload project document"
                     className="hidden"

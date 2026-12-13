@@ -9,6 +9,7 @@ export interface IProjectComment extends Document {
   targetType: CommentTargetType;
   targetId: string;
   body: string;
+  editedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -43,6 +44,10 @@ const projectCommentSchema = new Schema<IProjectComment>(
       trim: true,
       minlength: 1,
       maxlength: 2000,
+    },
+    editedAt: {
+      type: Date,
+      default: null,
     },
   },
   {

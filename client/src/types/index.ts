@@ -122,6 +122,7 @@ export interface AnalysisSummary {
   originalRequest: string;
   requestPreview: string;
   status: AnalysisStatus;
+  workspaceId?: string | null;
   counts: {
     confirmed: number;
     unclear: number;

@@ -85,6 +85,22 @@ export function formatFullEmailForClipboard(subject: string, body: string): stri
 }
 
 /**
+ * Strips literal Markdown formatting markers (e.g. **bold**, ## heading, `code`)
+ * so Gmail handoff emails read as clean, natural plain text.
+ */
+export function stripMarkdownForEmail(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/[ \t]+\n/g, '\n')
+    .trim();
+}
+
+/**
  * Opens Gmail Web Compose in a new browser tab with reliable popup-block detection
  * while ensuring the destination tab cannot access BriefReady via `window.opener`.
  *

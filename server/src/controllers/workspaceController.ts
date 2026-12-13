@@ -133,12 +133,15 @@ export async function getWorkspaceSummary(
           targetType: c.targetType,
           targetId: c.targetId,
           body: c.body,
+          editedAt: c.editedAt ?? null,
           createdAt: c.createdAt,
+          updatedAt: c.updatedAt,
           author: c.authorId,
         })),
         decisions: decisions.map((d) => ({
           id: String(d._id),
           scopeItemId: d.scopeItemId ? String(d.scopeItemId) : null,
+          supersedesId: d.supersedesId ? String(d.supersedesId) : null,
           decisionType: d.decisionType,
           summary: d.summary,
           createdAt: d.createdAt,
@@ -594,10 +597,102 @@ export async function addComment(
         targetType: comment.targetType,
         targetId: comment.targetId,
         body: comment.body,
+        editedAt: comment.editedAt ?? null,
         createdAt: comment.createdAt,
+        updatedAt: comment.updatedAt,
         author: comment.authorId,
       },
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function editComment(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const analysisId = String(req.params.id);
+    const commentId = String(req.params.commentId);
+    const access = await resolveAnalysisAccess(analysisId, req.user!.id);
+    if (!access.canComment) {
+      throw new ForbiddenError('Viewers have read-only access and cannot edit comments');
+    }
+    if (!mongoose.Types.ObjectId.isValid(commentId)) {
+      throw new NotFoundError('Comment not found');
+    }
+
+    const { body } = req.body as { body?: string };
+    const trimmed = typeof body === 'string' ? body.trim() : '';
+    if (!trimmed || trimmed.length > 2000) {
+      throw new BadRequestError('Comment body must be between 1 and 2000 characters');
+    }
+
+    const comment = await ProjectComment.findOne({
+      _id: commentId,
+      analysisId: access.analysis._id,
+    });
+    if (!comment) {
+      throw new NotFoundError('Comment not found');
+    }
+    if (String(comment.authorId) !== req.user!.id) {
+      throw new ForbiddenError('You can only edit your own comments');
+    }
+
+    comment.body = trimmed;
+    comment.editedAt = new Date();
+    await comment.save();
+    await comment.populate('authorId', 'name email');
+
+    res.json({
+      success: true,
+      data: {
+        id: String(comment._id),
+        targetType: comment.targetType,
+        targetId: comment.targetId,
+        body: comment.body,
+        editedAt: comment.editedAt,
+        createdAt: comment.createdAt,
+        updatedAt: comment.updatedAt,
+        author: comment.authorId,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteComment(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const analysisId = String(req.params.id);
+    const commentId = String(req.params.commentId);
+    const access = await resolveAnalysisAccess(analysisId, req.user!.id);
+    if (!access.canComment) {
+      throw new ForbiddenError('Viewers have read-only access and cannot delete comments');
+    }
+    if (!mongoose.Types.ObjectId.isValid(commentId)) {
+      throw new NotFoundError('Comment not found');
+    }
+
+    const comment = await ProjectComment.findOne({
+      _id: commentId,
+      analysisId: access.analysis._id,
+    });
+    if (!comment) {
+      throw new NotFoundError('Comment not found');
+    }
+    if (String(comment.authorId) !== req.user!.id && !access.isOwner) {
+      throw new ForbiddenError('You can only delete your own comments');
+    }
+
+    await ProjectComment.deleteOne({ _id: comment._id });
+    res.json({ success: true, data: { deletedCommentId: commentId } });
   } catch (err) {
     next(err);
   }
@@ -615,10 +710,11 @@ export async function recordDecision(
       throw new ForbiddenError('Viewers have read-only access and cannot record decisions');
     }
 
-    const { decisionType, summary, scopeItemId } = req.body as {
+    const { decisionType, summary, scopeItemId, supersedesId } = req.body as {
       decisionType?: 'SCOPE_APPROVAL' | 'SCOPE_REJECTION' | 'DECISION_NOTE';
       summary?: string;
       scopeItemId?: string;
+      supersedesId?: string;
     };
 
     if (
@@ -665,9 +761,25 @@ export async function recordDecision(
       }
     }
 
+    let validSupersedesId: mongoose.Types.ObjectId | null = null;
+    if (supersedesId) {
+      if (!mongoose.Types.ObjectId.isValid(supersedesId)) {
+        throw new BadRequestError('Invalid supersedesId');
+      }
+      const prior = await ProjectDecision.findOne({
+        _id: supersedesId,
+        analysisId: access.analysis._id,
+      }).select('_id');
+      if (!prior) {
+        throw new NotFoundError('Prior decision not found in this project');
+      }
+      validSupersedesId = prior._id;
+    }
+
     const decision = await ProjectDecision.create({
       analysisId: access.analysis._id,
       scopeItemId: validScopeId,
+      supersedesId: validSupersedesId,
       decisionType,
       summary: trimmedSummary,
       decidedBy: new mongoose.Types.ObjectId(req.user!.id),
@@ -679,6 +791,7 @@ export async function recordDecision(
       data: {
         id: String(decision._id),
         scopeItemId: decision.scopeItemId ? String(decision.scopeItemId) : null,
+        supersedesId: decision.supersedesId ? String(decision.supersedesId) : null,
         decisionType: decision.decisionType,
         summary: decision.summary,
         createdAt: decision.createdAt,

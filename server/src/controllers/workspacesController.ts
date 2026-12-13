@@ -99,7 +99,11 @@ export async function createWorkspace(
   next: NextFunction
 ): Promise<void> {
   try {
-    const { name, description = '' } = req.body as { name?: string; description?: string };
+    const { name, description = '', initialProjectIds = [] } = req.body as {
+      name?: string;
+      description?: string;
+      initialProjectIds?: string[];
+    };
     const trimmedName = typeof name === 'string' ? name.trim() : '';
     if (trimmedName.length < 2 || trimmedName.length > 120) {
       throw new BadRequestError('Workspace name must be between 2 and 120 characters');
@@ -120,13 +124,32 @@ export async function createWorkspace(
       invitedBy: userId,
     });
 
+    // Attach only eligible PRIVATE projects owned by the creator — never silently transfer.
+    let attachedCount = 0;
+    if (Array.isArray(initialProjectIds) && initialProjectIds.length > 0) {
+      const validIds = initialProjectIds
+        .filter((pid): pid is string => typeof pid === 'string' && mongoose.Types.ObjectId.isValid(pid))
+        .map((pid) => new mongoose.Types.ObjectId(pid));
+      if (validIds.length > 0) {
+        const resUpdate = await Analysis.updateMany(
+          {
+            _id: { $in: validIds },
+            userId,
+            $or: [{ workspaceId: null }, { workspaceId: { $exists: false } }],
+          },
+          { $set: { workspaceId: workspace._id } }
+        );
+        attachedCount = resUpdate.modifiedCount;
+      }
+    }
+
     res.status(201).json({
       success: true,
       data: {
         ...workspace.toJSON(),
         role: 'WORKSPACE_OWNER' as WorkspaceRole,
         memberCount: 1,
-        accessibleProjectCount: 0,
+        accessibleProjectCount: attachedCount,
       },
     });
   } catch (err) {
