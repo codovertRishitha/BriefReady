@@ -7,6 +7,7 @@ import {
   getAnalysis,
   listAnalyses,
   updateAnalysis,
+  updateAnalysisModel,
   updateRequirement,
 } from '../controllers/analysisController';
 import {
@@ -40,6 +41,7 @@ import {
   createScopeItemSchema,
   createShareSchema,
   syncBriefSchema,
+  updateAnalysisModelSchema,
   updateAnalysisSchema,
   updateQuestionSchema,
   updateScopeItemSchema,
@@ -62,6 +64,7 @@ router.post('/upload', aiAnalysisRateLimit, handleSingleDocumentUpload, createAn
 router.get('/', listAnalyses);
 router.get('/:id', getAnalysis);
 router.patch('/:id', validateBody(updateAnalysisSchema), updateAnalysis);
+router.patch('/:id/model', validateBody(updateAnalysisModelSchema), updateAnalysisModel);
 router.post('/:id/duplicate', duplicateAnalysis);
 router.delete('/:id', deleteAnalysis);
 

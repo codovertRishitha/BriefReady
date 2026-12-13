@@ -10,11 +10,13 @@ import {
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AnalyzingExperience } from '../components/common/AnalyzingExperience';
+import { AiModelSelector } from '../components/common/AiModelSelector';
 import { AppShell } from '../components/layout/AppShell';
 import { Badge, Button, Card } from '../components/ui/Primitives';
 import { useToast } from '../contexts/ToastContext';
+import { DEFAULT_AI_MODEL } from '../lib/aiModels';
 import { api } from '../lib/api';
-import { AnalysisBundle, AnalysisSummary } from '../types';
+import { AiModelId, AnalysisBundle, AnalysisSummary, UserSettings } from '../types';
 
 const EXAMPLE_REQUEST =
   'Build a modern e-commerce website for my clothing brand. It should have product pages, payment integration and an admin panel. I need it ASAP. I will provide the logo.';
@@ -45,9 +47,18 @@ export function DashboardPage() {
   const [questionCount, setQuestionCount] = useState(0);
   const [loadingRecent, setLoadingRecent] = useState(true);
   const [aiProvider, setAiProvider] = useState<'asi1' | 'gemini' | 'mock' | null>(null);
+  const [selectedModel, setSelectedModel] = useState<AiModelId>(DEFAULT_AI_MODEL);
 
   useEffect(() => {
     let active = true;
+    api
+      .get<{ settings?: UserSettings }>('/settings')
+      .then((res) => {
+        if (active && res?.settings?.defaultAiModel) {
+          setSelectedModel(res.settings.defaultAiModel);
+        }
+      })
+      .catch(() => {});
     api
       .get<{ aiProvider?: 'asi1' | 'gemini' | 'mock' }>('/health')
       .then((h) => {
@@ -120,6 +131,7 @@ export function DashboardPage() {
         if (projectTitle.trim()) {
           formData.append('projectTitle', projectTitle.trim());
         }
+        formData.append('aiModel', selectedModel);
         const result = await api.postForm<AnalysisBundle>('/analyses/upload', formData);
         toast('Document extracted and requirement analysis generated');
         navigate(`/analyses/${result.analysis.id}/requirements`);
@@ -146,6 +158,7 @@ export function DashboardPage() {
       const result = await api.post<AnalysisBundle>('/analyses', {
         projectTitle: projectTitle.trim() || undefined,
         originalRequest: trimmed,
+        aiModel: selectedModel,
       });
       toast('Requirement analysis generated');
       navigate(`/analyses/${result.analysis.id}/requirements`);
@@ -331,6 +344,14 @@ export function DashboardPage() {
                   {error}
                 </div>
               )}
+
+              <AiModelSelector
+                id="dashboard-ai-model"
+                label="AI Model for this Analysis"
+                value={selectedModel}
+                disabled={submitting}
+                onChange={setSelectedModel}
+              />
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <p className="text-xs text-ink-muted">

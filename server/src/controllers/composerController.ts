@@ -6,6 +6,7 @@ import {
   composeClarificationDraft,
   ComposerChannel,
 } from '../services/ai/composerService';
+import { resolveAnalysisEffectiveModel } from '../services/ai/modelRegistry';
 import { resolveAnalysisAccess } from '../services/collaborationAuthService';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../utils/errors';
 
@@ -49,9 +50,11 @@ export async function composeClarification(
       );
     }
 
+    const effectiveModel = resolveAnalysisEffectiveModel(analysis);
     const draft = await composeClarificationDraft({
       projectTitle: analysis.projectTitle,
       channel,
+      model: effectiveModel,
       questions: questions.map((q) => ({
         question: q.question,
         category: q.category,

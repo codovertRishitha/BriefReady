@@ -18,6 +18,7 @@ export interface AnalysisAccessResult {
   canApproveScope: boolean;
   canComment: boolean;
   canDeleteProject: boolean;
+  canChangeModel: boolean;
 }
 
 /**
@@ -61,6 +62,7 @@ function buildAccessResult(
   const isOwner = role === 'PROJECT_OWNER';
   const isEditor = role === 'EDITOR';
   const isClientReviewer = role === 'CLIENT_REVIEWER';
+  const isPrivate = !analysis.workspaceId;
 
   return {
     analysis,
@@ -73,5 +75,8 @@ function buildAccessResult(
     canApproveScope: isOwner || isClientReviewer,
     canComment: isOwner || isEditor || isClientReviewer,
     canDeleteProject: isOwner,
+    // Private analyses: all authorized members can change model.
+    // Workspace analyses: PROJECT_OWNER only.
+    canChangeModel: isPrivate ? true : isOwner,
   };
 }

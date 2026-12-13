@@ -2,6 +2,7 @@ import { NextFunction, Response } from 'express';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { User } from '../models/User';
 import { ThemePreference, UserSettings } from '../models/UserSettings';
+import { AiModelId, DEFAULT_AI_MODEL } from '../services/ai/modelRegistry';
 import { NotFoundError } from '../utils/errors';
 
 export async function getSettings(
@@ -17,7 +18,11 @@ export async function getSettings(
 
     let settings = await UserSettings.findOne({ userId: user._id });
     if (!settings) {
-      settings = await UserSettings.create({ userId: user._id, theme: 'system' });
+      settings = await UserSettings.create({
+        userId: user._id,
+        theme: 'system',
+        defaultAiModel: DEFAULT_AI_MODEL,
+      });
     }
 
     res.json({
@@ -38,7 +43,11 @@ export async function updateSettings(
   next: NextFunction
 ): Promise<void> {
   try {
-    const { theme, name } = req.body as { theme?: ThemePreference; name?: string };
+    const { theme, name, defaultAiModel } = req.body as {
+      theme?: ThemePreference;
+      name?: string;
+      defaultAiModel?: AiModelId;
+    };
 
     const user = await User.findById(req.user!.id);
     if (!user) {
@@ -55,10 +64,21 @@ export async function updateSettings(
       settings = await UserSettings.create({
         userId: user._id,
         theme: theme ?? 'system',
+        defaultAiModel: defaultAiModel ?? DEFAULT_AI_MODEL,
       });
-    } else if (theme !== undefined) {
-      settings.theme = theme;
-      await settings.save();
+    } else {
+      let dirty = false;
+      if (theme !== undefined) {
+        settings.theme = theme;
+        dirty = true;
+      }
+      if (defaultAiModel !== undefined) {
+        settings.defaultAiModel = defaultAiModel;
+        dirty = true;
+      }
+      if (dirty) {
+        await settings.save();
+      }
     }
 
     res.json({

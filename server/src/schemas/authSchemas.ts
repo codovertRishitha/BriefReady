@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { aiModelSchema } from '../services/ai/modelRegistry';
 
 export const registerSchema = z
   .object({
@@ -20,4 +21,5 @@ export const loginSchema = z.object({
 export const updateSettingsSchema = z.object({
   theme: z.enum(['light', 'dark', 'system']).optional(),
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100).optional(),
+  defaultAiModel: aiModelSchema.optional(),
 });

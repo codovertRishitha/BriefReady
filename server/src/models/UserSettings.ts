@@ -1,11 +1,13 @@
 import mongoose, { Document, Schema } from 'mongoose';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
+export type UserDefaultAiModel = 'asi1-mini' | 'asi1' | 'asi1-ultra' | 'gemini-3.5-flash-lite';
 
 export interface IUserSettings extends Document {
   _id: mongoose.Types.ObjectId;
   userId: mongoose.Types.ObjectId;
   theme: ThemePreference;
+  defaultAiModel: UserDefaultAiModel;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -22,6 +24,11 @@ const userSettingsSchema = new Schema<IUserSettings>(
       type: String,
       enum: ['light', 'dark', 'system'],
       default: 'system',
+    },
+    defaultAiModel: {
+      type: String,
+      enum: ['asi1-mini', 'asi1', 'asi1-ultra', 'gemini-3.5-flash-lite'],
+      default: 'asi1-mini',
     },
   },
   {

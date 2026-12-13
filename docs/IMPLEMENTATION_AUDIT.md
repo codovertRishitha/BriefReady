@@ -1258,3 +1258,54 @@ flowchart LR
 - **Focused verification:**
   - Server: `npm.cmd run typecheck` **PASS**, `tests/integration/workspacesOverhaul.integration.test.ts` **PASS** (2/2, covering answer submit, edit while unresolved, populated `clientRespondedBy.email` & `clientRespondedAt`, `403` after resolution, and `403` for `VIEWER`).
   - Client: `npm.cmd run typecheck` **PASS**, `npm.cmd run build` **PASS**, `src/__tests__/ClarificationAnswers.test.tsx` **PASS** (2/2).
+
+---
+
+## 39. Milestone 3 — AI Model Selection & Per-Analysis Configuration
+
+**Branch:** `kavish` (based on `60a941b`). No pushes performed; one scoped local commit created.
+
+### 39.1 Supported Models & Registry
+- Centralized registry: `server/src/services/ai/modelRegistry.ts` and `client/src/lib/aiModels.ts`.
+- Supported selectable models:
+  - `asi1-mini` (**ASI:One Mini**, default) — `asi1`
+  - `asi1` (**ASI:One**) — `asi1`
+  - `asi1-ultra` (**ASI:One Ultra**) — `asi1`
+  - `gemini-3.5-flash-lite` (**Gemini**) — `gemini`
+
+### 39.2 Two-Level Persistence & Legacy Compatibility
+- **Personal default (`UserSettings.defaultAiModel`):** defaults to `'asi1-mini'`, validated and persisted via `GET /api/settings` and `PATCH /api/settings`. Note: schema enum/default are inlined in `UserSettings.ts` to avoid circular module initialization with `modelRegistry.ts`.
+- **Per-analysis (`Analysis.aiModel`):** persisted on creation (text and document upload) using creator's explicit override or personal default (`asi1-mini` fallback). Changing a user's personal default never modifies existing analyses.
+- **Legacy compatibility (no destructive backfill required):** `resolveAnalysisEffectiveModel()` deterministically resolves analyses missing `aiModel` from `aiProvider` (`gemini → gemini-3.5-flash-lite`, otherwise `asi1-mini`). `Analysis.toJSON()` always returns an effective `aiModel`.
+
+### 39.3 Centralized Model Resolution & AI Workflows Covered
+- `generateStructuredJson()` in `server/src/services/ai/geminiClient.ts` accepts `model?: AiModelId` and resolves provider + model strictly from `resolveModelSpec(options.model)` without silently falling back to another provider or global `AI_PROVIDER` / `ASI_ONE_MODEL`.
+- Missing `GEMINI_API_KEY` or `ASI_ONE_API_KEY` throws HTTP `503` with error code `AI_NOT_CONFIGURED`.
+- Integrated across all LLM-powered workflows:
+  - `analyzeRequirements` (`server/src/services/ai/requirementAnalysisService.ts`)
+  - `generateQuestionsAndScope` (`server/src/services/ai/questionsAndScopeService.ts`)
+  - `composeClarificationDraft` (`server/src/services/ai/composerService.ts` + `composerController.ts`, reading `resolveAnalysisEffectiveModel(access.analysis)`)
+  - Deterministic services (`dependencyAnalysisService.ts`, `briefSyncService.ts`) do not make LLM calls.
+
+### 39.4 Authorization Policy (`PATCH /api/analyses/:id/model`)
+- Added `canChangeModel` to `resolveAnalysisAccess()` in `server/src/services/collaborationAuthService.ts`:
+  - **Private analyses (`workspaceId: null`):** all authorized project roles (`PROJECT_OWNER`, `EDITOR`, `CLIENT_REVIEWER`, `VIEWER`) may change the selected model. Model-change permission never grants AI execution permission.
+  - **Workspace analyses (`workspaceId != null`):** only `PROJECT_OWNER` may change the model. `EDITOR`, `CLIENT_REVIEWER`, `VIEWER`, `WORKSPACE_OWNER`, and `WORKSPACE_ADMIN` receive `403`.
+- AI execution remains restricted to `PROJECT_OWNER` and `EDITOR` (`canTriggerAi`).
+- Unsupported model identifiers are rejected with HTTP `400`.
+
+### 39.5 UI Changes
+- New reusable `client/src/components/common/AiModelSelector.tsx` (`cards` and `compact` variants).
+- `SettingsPage.tsx`: **Default AI Model** selector card (states clearly it applies to newly created analyses only).
+- `DashboardPage.tsx`: preselects user's personal default and sends `aiModel` on both `POST /api/analyses` and `POST /api/analyses/upload`.
+- `RequirementAnalysisPage.tsx`: compact `Model: ...` badge + **AI Configuration** card. Editable for all authorized users on private analyses and for `PROJECT_OWNER` on workspace analyses; non-owners on workspace analyses see the selected model and `"Model selection is managed by the project owner."`.
+
+### 39.6 Focused Verification Results
+- **Server:**
+  - `npm.cmd run typecheck` (`tsc --noEmit`): **PASS**
+  - `npm.cmd run build` (`tsc`): **PASS**
+  - `tests/integration/aiModelSelection.integration.test.ts`: **PASS** (3/3 — default/update/override/isolation, legacy compatibility, private vs workspace authorization across all roles + `WORKSPACE_OWNER`, `CLIENT_REVIEWER`/`VIEWER` AI-trigger blocks, invalid model `400`, missing `GEMINI_API_KEY` & `ASI_ONE_API_KEY` returning `503 AI_NOT_CONFIGURED` without fallback, no credentials leaked).
+- **Client:**
+  - `npm.cmd run typecheck` (`tsc -b`): **PASS**
+  - `npm.cmd run build` (`tsc -b && vite build`): **PASS**
+  - `src/__tests__/AiModelSelection.test.tsx`: **PASS** (3/3 — Settings persistence, Dashboard default preselection & override, Workspace non-owner read-only explanation).

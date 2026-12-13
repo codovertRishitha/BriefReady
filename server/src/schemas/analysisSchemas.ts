@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { aiModelSchema } from '../services/ai/modelRegistry';
 
 export const prioritySchema = z.enum(['HIGH', 'MEDIUM', 'LOW']);
 export const requirementClassificationSchema = z.enum(['CONFIRMED', 'UNCLEAR', 'MISSING']);
@@ -64,6 +65,11 @@ export const createAnalysisSchema = z.object({
     .trim()
     .min(10, 'Please enter at least 10 characters describing the project request')
     .max(15000, 'Request cannot exceed 15,000 characters'),
+  aiModel: aiModelSchema.optional(),
+});
+
+export const updateAnalysisModelSchema = z.object({
+  aiModel: aiModelSchema,
 });
 
 export const updateAnalysisSchema = z.object({

@@ -1,12 +1,14 @@
 import { Monitor, Moon, Save, Sun } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { AiModelSelector } from '../components/common/AiModelSelector';
 import { AppShell } from '../components/layout/AppShell';
 import { Button, Card, cn } from '../components/ui/Primitives';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
+import { DEFAULT_AI_MODEL } from '../lib/aiModels';
 import { api } from '../lib/api';
-import { ThemePreference } from '../types';
+import { AiModelId, ThemePreference, UserSettings } from '../types';
 
 export function SettingsPage() {
   const { user, refreshUser } = useAuth();
@@ -15,6 +17,44 @@ export function SettingsPage() {
 
   const [name, setName] = useState(user?.name || '');
   const [saving, setSaving] = useState(false);
+  const [defaultAiModel, setDefaultAiModel] = useState<AiModelId>(DEFAULT_AI_MODEL);
+  const [savingModel, setSavingModel] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get<{ settings: UserSettings }>('/settings')
+      .then((res) => {
+        if (active && res?.settings?.defaultAiModel) {
+          setDefaultAiModel(res.settings.defaultAiModel);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleDefaultModelChange = async (nextModel: AiModelId) => {
+    const previous = defaultAiModel;
+    setDefaultAiModel(nextModel);
+    setSavingModel(true);
+    try {
+      const res = await api.patch<{ settings: UserSettings }>('/settings', {
+        defaultAiModel: nextModel,
+      });
+      if (res?.settings?.defaultAiModel) {
+        setDefaultAiModel(res.settings.defaultAiModel);
+      }
+      await refreshUser();
+      toast('Default AI model saved for new analyses');
+    } catch (err) {
+      setDefaultAiModel(previous);
+      toast(err instanceof Error ? err.message : 'Failed to update default AI model', 'error');
+    } finally {
+      setSavingModel(false);
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -124,6 +164,22 @@ export function SettingsPage() {
                 </button>
               );
             })}
+          </div>
+        </Card>
+
+        <Card className="p-6">
+          <h2 className="text-base font-semibold text-ink">Default AI Model</h2>
+          <p className="mt-0.5 text-xs text-ink-secondary">
+            Used as the initial selection when you create a new analysis. Existing analyses retain their independently selected models.
+          </p>
+          <div className="mt-5">
+            <AiModelSelector
+              variant="cards"
+              label="Default AI Model"
+              value={defaultAiModel}
+              disabled={savingModel}
+              onChange={(m) => void handleDefaultModelChange(m)}
+            />
           </div>
         </Card>
       </div>

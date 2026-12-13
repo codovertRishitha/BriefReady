@@ -1,5 +1,10 @@
 import mongoose, { Document, Schema } from 'mongoose';
 import {
+  AI_MODEL_IDS,
+  AiModelId,
+  resolveAnalysisEffectiveModel,
+} from '../services/ai/modelRegistry';
+import {
   AmbiguityItem,
   ConfirmedRequirement,
   DependencyImpactItem,
@@ -26,6 +31,7 @@ export interface IAnalysis extends Document {
   summaryNotes?: string;
   finalBrief?: string;
   aiProvider?: 'asi1' | 'gemini' | 'mock';
+  aiModel?: AiModelId;
   inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT' | 'IMAGE';
   inputFileName?: string;
   briefSourceVersion?: number;
@@ -105,6 +111,11 @@ const analysisSchema = new Schema<IAnalysis>(
       enum: ['asi1', 'gemini', 'mock'],
       default: 'asi1',
     },
+    aiModel: {
+      type: String,
+      enum: AI_MODEL_IDS,
+      default: undefined,
+    },
     inputSourceType: {
       type: String,
       enum: ['TEXT', 'PDF', 'DOCX', 'TXT', 'IMAGE'],
@@ -151,6 +162,10 @@ const analysisSchema = new Schema<IAnalysis>(
         ret.id = String(ret._id);
         ret.userId = String(ret.userId);
         ret.workspaceId = ret.workspaceId ? String(ret.workspaceId) : null;
+        ret.aiModel = resolveAnalysisEffectiveModel({
+          aiModel: typeof ret.aiModel === 'string' ? ret.aiModel : undefined,
+          aiProvider: typeof ret.aiProvider === 'string' ? ret.aiProvider : undefined,
+        });
         delete ret._id;
         delete ret.__v;
         return ret;

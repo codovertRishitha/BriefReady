@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AppError } from '../../utils/errors';
 import { generateStructuredJson } from './geminiClient';
+import { AiModelId } from './modelRegistry';
 import {
   DependencyImpactItem,
   GeneratedClarificationQuestion,
@@ -127,7 +128,8 @@ Return ONLY valid JSON matching this exact structure:
 export async function generateQuestionsAndScope(
   originalRequest: string,
   analysis: RequirementAnalysisResult,
-  dependencies: DependencyImpactItem[]
+  dependencies: DependencyImpactItem[],
+  model?: AiModelId
 ): Promise<QuestionsAndScopeResult> {
   const userPrompt = `Generate clarification questions, core scope checklist, optional AI recommendations, and a concise structured project brief.
 
@@ -147,6 +149,7 @@ ${JSON.stringify(dependencies, null, 2)}`;
     temperature: 0.25,
     schema: aiQuestionsAndScopeSchema,
     schemaName: 'questions_and_scope',
+    model,
   });
 
   const normalized = Array.isArray(rawJson) && rawJson.length === 1 ? rawJson[0] : rawJson;

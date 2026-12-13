@@ -5,6 +5,7 @@ export type ShareScope = 'FULL' | 'ANALYSIS' | 'QUESTIONS' | 'SCOPE';
 export type BriefSyncStatus = 'SYNCED' | 'OUT_OF_DATE' | 'MANUAL_OVERRIDE' | 'FAILED';
 export type WorkspaceRole = 'WORKSPACE_OWNER' | 'WORKSPACE_ADMIN' | 'WORKSPACE_MEMBER';
 export type NormalizedProjectRole = 'PROJECT_OWNER' | 'EDITOR' | 'CLIENT_REVIEWER' | 'VIEWER';
+export type AiModelId = 'asi1-mini' | 'asi1' | 'asi1-ultra' | 'gemini-3.5-flash-lite';
 
 export interface User {
   id: string;
@@ -18,6 +19,7 @@ export interface UserSettings {
   id: string;
   userId: string;
   theme: ThemePreference;
+  defaultAiModel?: AiModelId;
 }
 
 export interface ConfirmedRequirement {
@@ -92,6 +94,7 @@ export interface Analysis {
   summaryNotes?: string;
   finalBrief?: string;
   aiProvider?: 'asi1' | 'gemini' | 'mock';
+  aiModel?: AiModelId;
   inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT' | 'IMAGE';
   inputFileName?: string;
   briefSourceVersion?: number;
@@ -194,6 +197,7 @@ export interface AnalysisBundle {
       canApproveScope: boolean;
       canComment: boolean;
       canDeleteProject: boolean;
+      canChangeModel?: boolean;
     };
   };
 }

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AppError } from '../../utils/errors';
 import { AiProviderName, generateStructuredJson, getActiveAiProvider } from './geminiClient';
+import { AiModelId, resolveModelSpec } from './modelRegistry';
 
 export type ComposerChannel = 'EMAIL';
 
@@ -16,6 +17,7 @@ export interface ComposedDraft {
   subject: string;
   body: string;
   aiProvider: AiProviderName;
+  aiModel?: AiModelId;
   questionCount: number;
 }
 
@@ -39,9 +41,16 @@ export async function composeClarificationDraft(params: {
   projectTitle: string;
   channel?: ComposerChannel;
   questions: ComposerQuestionInput[];
+  model?: AiModelId;
 }): Promise<ComposedDraft> {
-  const { projectTitle, questions } = params;
-  const aiProvider = getActiveAiProvider();
+  const { projectTitle, questions, model } = params;
+  const activeProvider = getActiveAiProvider();
+  const aiProvider: AiProviderName =
+    activeProvider === 'mock'
+      ? 'mock'
+      : model
+      ? resolveModelSpec(model).provider
+      : activeProvider;
 
   const questionLines = questions
     .map(
@@ -65,6 +74,7 @@ ${questionLines}
     temperature: 0.3,
     schema: emailDraftSchema,
     schemaName: 'composer_email_draft',
+    model,
   });
 
   const parsed = emailDraftSchema.safeParse(raw);
@@ -80,6 +90,7 @@ ${questionLines}
     subject: parsed.data.subject,
     body: parsed.data.body,
     aiProvider,
+    aiModel: model,
     questionCount: questions.length,
   };
 }

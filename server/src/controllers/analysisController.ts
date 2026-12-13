@@ -15,6 +15,12 @@ import {
 } from '../services/ai';
 import { getActiveAiProvider } from '../services/ai/geminiClient';
 import {
+  AiModelId,
+  getUserDefaultAiModel,
+  resolveAnalysisEffectiveModel,
+  resolveModelSpec,
+} from '../services/ai/modelRegistry';
+import {
   ConfirmedRequirement,
   MissingInformationItem,
   PriorityLevel,
@@ -52,18 +58,35 @@ async function runAndPersistAnalysis(params: {
   originalRequest: string;
   inputSourceType: 'TEXT' | SupportedDocumentFormat;
   inputFileName?: string;
+  requestedModel?: AiModelId;
 }) {
-  const { userId, projectTitle, originalRequest, inputSourceType, inputFileName = '' } = params;
+  const {
+    userId,
+    projectTitle,
+    originalRequest,
+    inputSourceType,
+    inputFileName = '',
+    requestedModel,
+  } = params;
+  const resolvedModelId: AiModelId = requestedModel
+    ? resolveModelSpec(requestedModel).id
+    : await getUserDefaultAiModel(userId);
+  const resolvedModelSpec = resolveModelSpec(resolvedModelId);
   const t0 = Date.now();
   console.log('[createAnalysis] 1. Request received', {
     userId,
     requestLength: originalRequest.length,
     hasCustomTitle: Boolean(projectTitle),
     inputSourceType,
+    aiModel: resolvedModelId,
   });
 
   console.log('[createAnalysis] 2. Calling analyzeRequirements...');
-  const requirementResult = await analyzeRequirements(originalRequest, projectTitle);
+  const requirementResult = await analyzeRequirements(
+    originalRequest,
+    projectTitle,
+    resolvedModelId
+  );
   console.log(`[createAnalysis] 3. analyzeRequirements completed in ${Date.now() - t0}ms`);
 
   const tDep = Date.now();
@@ -76,8 +99,17 @@ async function runAndPersistAnalysis(params: {
     questions: generatedQuestions,
     scopeItems: generatedScope,
     finalBrief,
-  } = await generateQuestionsAndScope(originalRequest, requirementResult, dependencyAnalysis);
+  } = await generateQuestionsAndScope(
+    originalRequest,
+    requirementResult,
+    dependencyAnalysis,
+    resolvedModelId
+  );
   console.log(`[createAnalysis] 6. generateQuestionsAndScope completed in ${Date.now() - tQ}ms`);
+
+  const activeProvider = getActiveAiProvider();
+  const persistedProvider =
+    activeProvider === 'mock' ? 'mock' : resolvedModelSpec.provider;
 
   const tDb = Date.now();
   console.log('[createAnalysis] 7. Saving to MongoDB...');
@@ -93,7 +125,8 @@ async function runAndPersistAnalysis(params: {
     assumptionAnalysis: requirementResult.assumptionAnalysis,
     dependencyAnalysis,
     finalBrief,
-    aiProvider: getActiveAiProvider(),
+    aiProvider: persistedProvider,
+    aiModel: resolvedModelId,
     inputSourceType,
     inputFileName,
   });
@@ -153,9 +186,10 @@ export async function createAnalysis(
   inFlightAnalyses.add(userId);
 
   try {
-    const { projectTitle, originalRequest } = req.body as {
+    const { projectTitle, originalRequest, aiModel } = req.body as {
       projectTitle?: string;
       originalRequest: string;
+      aiModel?: AiModelId;
     };
 
     const data = await runAndPersistAnalysis({
@@ -163,6 +197,7 @@ export async function createAnalysis(
       projectTitle,
       originalRequest,
       inputSourceType: 'TEXT',
+      requestedModel: aiModel,
     });
 
     res.status(201).json({
@@ -200,6 +235,10 @@ export async function createAnalysisFromUpload(
     const extracted = await extractTextFromUploadedDocument(req.file);
     const rawTitle =
       typeof req.body?.projectTitle === 'string' ? req.body.projectTitle.trim().slice(0, 200) : '';
+    const rawModel =
+      typeof req.body?.aiModel === 'string' && req.body.aiModel.trim()
+        ? resolveModelSpec(req.body.aiModel.trim()).id
+        : undefined;
 
     const data = await runAndPersistAnalysis({
       userId,
@@ -207,6 +246,7 @@ export async function createAnalysisFromUpload(
       originalRequest: extracted.text,
       inputSourceType: extracted.format,
       inputFileName: extracted.fileName,
+      requestedModel: rawModel,
     });
 
     res.status(201).json({
@@ -373,6 +413,7 @@ export async function getAnalysis(
             canApproveScope: access.canApproveScope,
             canComment: access.canComment,
             canDeleteProject: access.canDeleteProject,
+            canChangeModel: access.canChangeModel,
           },
         },
       },
@@ -736,6 +777,40 @@ export async function duplicateAnalysis(
     res.status(201).json({
       success: true,
       data: copy.toJSON(),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateAnalysisModel(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const access = await resolveAnalysisAccess(String(req.params.id), req.user!.id);
+    if (!access.canChangeModel) {
+      throw new ForbiddenError(
+        'Model selection for workspace analyses is managed by the project owner.'
+      );
+    }
+
+    const { aiModel } = req.body as { aiModel: AiModelId };
+    const spec = resolveModelSpec(aiModel);
+
+    access.analysis.aiModel = spec.id;
+    access.analysis.aiProvider = spec.provider;
+    await access.analysis.save();
+
+    res.json({
+      success: true,
+      data: {
+        id: String(access.analysis._id),
+        aiModel: resolveAnalysisEffectiveModel(access.analysis),
+        aiProvider: spec.provider,
+        canChangeModel: access.canChangeModel,
+      },
     });
   } catch (err) {
     next(err);

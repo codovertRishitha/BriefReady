@@ -15,12 +15,14 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { AiModelSelector } from '../components/common/AiModelSelector';
 import { ShareModal } from '../components/common/ShareModal';
 import { AppShell } from '../components/layout/AppShell';
 import { Badge, Button, Card, Modal, Spinner } from '../components/ui/Primitives';
 import { useToast } from '../contexts/ToastContext';
+import { DEFAULT_AI_MODEL, getAiModelOption } from '../lib/aiModels';
 import { api } from '../lib/api';
-import { AnalysisBundle, AnalysisStatus, PriorityLevel } from '../types';
+import { AiModelId, AnalysisBundle, AnalysisStatus, PriorityLevel } from '../types';
 
 type RequirementClassification = 'CONFIRMED' | 'UNCLEAR' | 'MISSING';
 
@@ -55,6 +57,40 @@ export function RequirementAnalysisPage() {
   const [savingReq, setSavingReq] = useState(false);
   const savingReqRef = useRef(false);
   const [reqError, setReqError] = useState<string | null>(null);
+  const [savingModel, setSavingModel] = useState(false);
+  const [modelError, setModelError] = useState<string | null>(null);
+
+  const handleModelChange = async (nextModel: AiModelId) => {
+    if (!bundle) return;
+    setModelError(null);
+    setSavingModel(true);
+    try {
+      const res = await api.patch<{
+        aiModel: AiModelId;
+        aiProvider: 'asi1' | 'gemini';
+        canChangeModel: boolean;
+      }>(`/analyses/${bundle.analysis.id}/model`, { aiModel: nextModel });
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              analysis: {
+                ...prev.analysis,
+                aiModel: res.aiModel,
+                aiProvider: res.aiProvider,
+              },
+            }
+          : prev
+      );
+      toast(`AI model updated to ${getAiModelOption(res.aiModel).displayName}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update AI model';
+      setModelError(msg);
+      toast(msg, 'error');
+    } finally {
+      setSavingModel(false);
+    }
+  };
 
   const startEditRequirement = (next: EditingRequirementState) => {
     setReqError(null);
@@ -284,6 +320,9 @@ export function RequirementAnalysisPage() {
   }
 
   const { analysis } = bundle;
+  const activeModelId: AiModelId = analysis.aiModel ?? DEFAULT_AI_MODEL;
+  const activeModelOption = getAiModelOption(activeModelId);
+  const canChangeModel = bundle.access?.permissions?.canChangeModel ?? !analysis.workspaceId;
   const confirmedCount = analysis.confirmedRequirements.length;
   const unclearCount = analysis.unclearRequirements.length;
   const missingCount = analysis.missingInformation.length;
@@ -350,6 +389,8 @@ export function RequirementAnalysisPage() {
             </Button>
           )}
 
+          <Badge variant="brand">Model: {activeModelOption.displayName}</Badge>
+
           <select
             value={analysis.status}
             onChange={(e) => void handleStatusChange(e.target.value as AnalysisStatus)}
@@ -371,6 +412,45 @@ export function RequirementAnalysisPage() {
         <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
           &ldquo;{analysis.originalRequest}&rdquo;
         </p>
+      </Card>
+
+      {/* AI Configuration */}
+      <Card className="mb-6 p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-ink">AI Configuration</h2>
+            <p className="mt-0.5 text-xs text-ink-secondary">
+              Current model:{' '}
+              <span className="font-medium text-ink">{activeModelOption.displayName}</span>{' '}
+              <span className="font-mono text-[11px] text-ink-muted">({activeModelOption.id})</span>
+            </p>
+            <p className="mt-1 text-[11px] text-ink-muted">{activeModelOption.description}</p>
+          </div>
+
+          <div className="w-full sm:w-72 shrink-0">
+            {canChangeModel ? (
+              <AiModelSelector
+                id="analysis-ai-model"
+                label="Selected Model"
+                value={activeModelId}
+                disabled={savingModel}
+                onChange={(m) => void handleModelChange(m)}
+              />
+            ) : (
+              <div className="rounded-lg border border-line bg-surface-subtle px-3 py-2 text-xs text-ink-secondary">
+                <p className="font-medium text-ink">
+                  {activeModelOption.displayName} ({activeModelOption.id})
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  Model selection is managed by the project owner.
+                </p>
+              </div>
+            )}
+            {modelError && (
+              <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{modelError}</p>
+            )}
+          </div>
+        </div>
       </Card>
 
       {/* Top 3 Dynamic Summary Cards */}
