@@ -7,6 +7,7 @@ import {
   MAX_IMAGE_HEIGHT,
   MAX_IMAGE_WIDTH,
 } from '../../src/services/documentParserService';
+import { buildSyntheticTextPng } from '../helpers/syntheticTextPng';
 
 function pngChunk(type: string, data: Buffer): Buffer {
   const typeBuf = Buffer.from(type, 'ascii');
@@ -141,5 +142,20 @@ describe('Image Upload Validation & Offline OCR', () => {
       statusCode: 422,
       code: 'IMAGE_NO_EXTRACTABLE_TEXT',
     });
+  }, 30000);
+
+  it('extracts readable English text from a synthetic PNG via offline Tesseract OCR', async () => {
+    const textPng = buildSyntheticTextPng('BUILD ONLINE STORE', 4);
+    const extracted = await extractTextFromUploadedDocument({
+      originalname: 'spec-screenshot.png',
+      mimetype: 'image/png',
+      size: textPng.length,
+      buffer: textPng,
+    });
+
+    expect(extracted.format).toBe('IMAGE');
+    expect(extracted.fileName).toBe('spec-screenshot.png');
+    expect(extracted.text.toUpperCase()).toContain('BUILD');
+    expect(extracted.text.toUpperCase()).toContain('STORE');
   }, 30000);
 });

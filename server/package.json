@@ -12,6 +12,7 @@
     "test:integration": "vitest run tests/integration",
     "test:all": "vitest run",
     "benchmark": "tsx -r dotenv/config src/evaluation/runBenchmarkCli.ts",
+    "db:indexes": "tsx src/scripts/createIndexes.ts",
     "start": "node dist/server.js"
   },
   "dependencies": {

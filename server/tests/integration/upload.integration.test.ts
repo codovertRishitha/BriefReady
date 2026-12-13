@@ -2,6 +2,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Analysis } from '../../src/models/Analysis';
 import { buildSyntheticDocx, buildSyntheticPdf } from '../helpers/syntheticDocuments';
+import { buildSyntheticTextPng } from '../helpers/syntheticTextPng';
 import { clearTestDb, connectTestDb, disconnectTestDb } from '../helpers/testDb';
 
 process.env.TEST_GEMINI_MOCK = 'true';
@@ -104,6 +105,24 @@ describe('Document Upload API (Integration)', () => {
     expect(docxRes.body.data.analysis.confirmedRequirements[0].evidenceVerified).toBe(true);
     expect(docxRes.body.data.analysis.briefSyncStatus).toBe('SYNCED');
   });
+
+  it('extracts text from a valid PNG via offline OCR and completes the analysis pipeline', async () => {
+    const agent = await registerAgent();
+    const pngBuf = buildSyntheticTextPng('BUILD ONLINE STORE', 4);
+
+    const pngRes = await agent
+      .post('/api/analyses/upload')
+      .attach('document', pngBuf, {
+        filename: 'store-wireframe.png',
+        contentType: 'image/png',
+      });
+
+    expect(pngRes.status).toBe(201);
+    expect(pngRes.body.data.analysis.inputSourceType).toBe('IMAGE');
+    expect(pngRes.body.data.analysis.inputFileName).toBe('store-wireframe.png');
+    expect(String(pngRes.body.data.analysis.originalRequest).toUpperCase()).toContain('STORE');
+    expect(pngRes.body.data.analysis.briefSyncStatus).toBe('SYNCED');
+  }, 30000);
 
   it('rejects unsupported extensions and corrupted PDFs without creating partial analysis records', async () => {
     const agent = await registerAgent();
