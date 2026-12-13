@@ -85,13 +85,34 @@ export function formatFullEmailForClipboard(subject: string, body: string): stri
 }
 
 /**
- * Opens Gmail Web Compose in a new browser tab.
- * Returns `false` if the browser blocked the popup or failed to open the tab.
+ * Opens Gmail Web Compose in a new browser tab with reliable popup-block detection
+ * while ensuring the destination tab cannot access BriefReady via `window.opener`.
+ *
+ * Strategy:
+ * `window.open(url, '_blank', 'noopener,noreferrer')` always returns `null` per the HTML spec
+ * (even when the tab opens), making it unusable for detecting blocked popups.
+ * Instead, we synchronously open `about:blank` on the user click, verify the returned
+ * WindowProxy, immediately sever `win.opener = null`, and navigate via `win.location.replace(url)`.
+ *
+ * Returns `false` only when the browser genuinely blocked opening the tab or threw an error.
  */
 export function openGmailComposeWindow(url: string): boolean {
   try {
-    const win = window.open(url, '_blank', 'noopener,noreferrer');
-    return Boolean(win);
+    const win = window.open('about:blank', '_blank');
+    if (!win || win.closed || typeof win.closed === 'undefined') {
+      return false;
+    }
+    try {
+      win.opener = null;
+    } catch {
+      // Ignore if environment forbids mutating opener
+    }
+    try {
+      win.location.replace(url);
+    } catch {
+      win.location.href = url;
+    }
+    return true;
   } catch {
     return false;
   }

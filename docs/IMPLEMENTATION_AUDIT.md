@@ -1354,3 +1354,9 @@ flowchart LR
 ### 40.6 Deployment Notes
 - Run `npm run db:indexes` manually against MongoDB Atlas to create indexes for `ProjectContact` and `UserRecentRecipient` before deploying.
 - No Gmail OAuth credentials or email-service environment variables are required.
+
+### 40.7 Milestone 4 Final Closure — Reliable Gmail Popup Detection & Opener Isolation
+- **Bug found:** Calling `window.open(url, '_blank', 'noopener,noreferrer')` always returns `null` per the HTML Living Standard (even when the tab opens), causing false popup-blocked warnings in real browsers.
+- **Fix (`client/src/lib/gmail.ts`):** `openGmailComposeWindow()` now synchronously calls `window.open('about:blank', '_blank')` inside the user click handler, verifies `!win || win.closed || typeof win.closed === 'undefined'`, immediately severs `win.opener = null`, and navigates via `win.location.replace(url)` (with `location.href` fallback).
+- **Security preserved:** Gmail never retains access to the BriefReady window through `window.opener`; no `mailto:`, OAuth, or email sending was introduced; URL encoding, threshold, and draft preservation remain unchanged.
+- **Verification:** `client` `npm.cmd run typecheck` **PASS**, `npm.cmd run build` **PASS**, `src/__tests__/GmailComposer.test.tsx` **PASS** (3/3 — verified `about:blank` open, `fakePopup.opener === null`, `location.replace` to Gmail URL, no false popup warning, and genuine `null` return triggers popup-blocked warning). Note: automated unit tests run in jsdom rather than live Chrome; interactive manual Chrome smoke test recommended before release.

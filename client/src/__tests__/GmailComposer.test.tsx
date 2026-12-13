@@ -92,7 +92,13 @@ describe('Gmail helper & ClarificationComposerModal (Milestone 4)', () => {
       return { id: 'c-new', name: 'Manual', email: 'manual@example.com', organization: '' };
     });
 
-    const openSpy = vi.spyOn(window, 'open').mockReturnValue({} as Window);
+    const mockReplace = vi.fn();
+    const fakePopup = {
+      closed: false,
+      opener: window as Window | null,
+      location: { replace: mockReplace, href: '' },
+    } as unknown as Window;
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(fakePopup);
     const user = userEvent.setup();
 
     render(
@@ -120,17 +126,18 @@ describe('Gmail helper & ClarificationComposerModal (Milestone 4)', () => {
     await user.type(screen.getByLabelText('Manual recipient email'), 'manual@once.com');
     await user.click(screen.getByRole('button', { name: /use once/i }));
 
-    // Open in Gmail -> new tab with encoded fields, draft preserved
+    // Open in Gmail -> opens about:blank synchronously, severs opener, navigates to Gmail URL
     await user.click(screen.getByRole('button', { name: /open in gmail/i }));
-    expect(openSpy).toHaveBeenCalledWith(
-      expect.stringContaining('https://mail.google.com/mail/?view=cm&fs=1'),
-      '_blank',
-      'noopener,noreferrer'
+    expect(openSpy).toHaveBeenCalledWith('about:blank', '_blank');
+    expect(fakePopup.opener).toBeNull();
+    expect(mockReplace).toHaveBeenCalledWith(
+      expect.stringContaining('https://mail.google.com/mail/?view=cm&fs=1')
     );
     expect(screen.getAllByText(/ready in gmail/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/blocked opening gmail/i)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/email body/i)).toHaveValue('Hi,\n1. Payment gateway?');
 
-    // Simulate popup block
+    // Simulate genuine popup block
     openSpy.mockReturnValueOnce(null);
     await user.click(screen.getByRole('button', { name: /open in gmail/i }));
     expect((await screen.findAllByText(/blocked opening gmail/i)).length).toBeGreaterThanOrEqual(1);
