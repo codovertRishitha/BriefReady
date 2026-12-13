@@ -6,8 +6,10 @@ import { env } from './config/env';
 import { errorHandler } from './middleware/errorHandler';
 import analysisRoutes from './routes/analysisRoutes';
 import authRoutes from './routes/authRoutes';
+import demoRoutes from './routes/demoRoutes';
 import settingsRoutes from './routes/settingsRoutes';
 import shareRoutes from './routes/shareRoutes';
+import workspaceRoutes from './routes/workspaceRoutes';
 import { getActiveAiProvider } from './services/ai/geminiClient';
 
 const app = express();
@@ -62,9 +64,11 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/demo', demoRoutes);
 app.use('/api/analyses', analysisRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/shared', shareRoutes);
+app.use('/api', workspaceRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({

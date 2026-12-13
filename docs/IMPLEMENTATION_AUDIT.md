@@ -849,3 +849,56 @@ flowchart LR
 | `server` unit tests (`--fileParallelism=false --testTimeout=30000`) | **Passed** | 13 files, 63 tests (`asiOneAdapter.test.ts`: 13/13, `benchmarkRunner.test.ts`: 7/7) |
 | `server` integration tests (`mongo:8.0`) | **Passed** | 5 files, 16 tests |
 | Mocked CLI `--dry-run` & `--scenarios=S1,S8` | **Passed** | 1 planned dry-run; 4/4 mocked executions (`httpAttempts=0`) |
+
+
+---
+
+## 33. Final Release — ASI:One `asi1-mini` Adoption, Shared Workspace, Judge Demo & Deployment Guide
+
+**Completed Date:** December 13, 2026  
+**Branch:** `kavish` (local commits only; nothing pushed to `origin` or `upstream`)
+
+### 33.1 Preserved Phase 4.2C Partial Benchmark Decision
+- **Stopped cleanly at:** `121 / 144` completed logical executions (`149` HTTP attempts, **`$2.175703`** cumulative estimated ASI:One cost vs `$3.00` local budget stop-loss; `23` `asi1-ultra` executions intentionally unattempted).
+- **Per-Model Results (preserved in `server/benchmark-output/phase-42c-asi1-full-144/`):**
+  - `asi1-mini`: `48/48` succeeded, `0` retries, `0` reasoning tokens, `197,866` total tokens, **`$0.061161` est. cost**.
+  - `asi1`: `39` succeeded, `6` failed (`5 TIMEOUT`, `1 UPSTREAM_TRANSIENT`), `3` `BLOCKED_PREREQUISITE_FAILED`, `21` retries, `226,809` reasoning tokens, **`$0.716126` est. cost**.
+  - `asi1-ultra`: `21` succeeded, `3` failed (`2 TIMEOUT`, `1 UPSTREAM_TRANSIENT`), `1` `BLOCKED_PREREQUISITE_FAILED`, `11` retries, `228,124` reasoning tokens, **`$1.398416` est. cost** (`23` remaining intentionally unattempted).
+- **Decision:** Adopt **ASI:One (`asi1-mini`)** as default primary runtime provider based on observed completion reliability and cost, preserve Gemini (`gemini-3.5-flash-lite`) as alternative and deterministic `mock` for offline/tests, with **no automatic fallback** between providers.
+
+### 33.2 Phase 4.2D — Runtime ASI:One Adoption
+- Updated `server/src/config/env.ts` (`AI_PROVIDER: 'asi1' | 'gemini' | 'mock'`, default `'asi1'`; `ASI_ONE_API_KEY`; `ASI_ONE_MODEL` default `'asi1-mini'`). Production `AI_PROVIDER=mock` remains blocked.
+- Updated `server/src/models/Analysis.ts` (`aiProvider` enum expanded additively to `['asi1', 'gemini', 'mock']`, default `'asi1'`). Existing `'gemini'` and `'mock'` records remain valid with zero destructive migration required.
+- Updated `server/src/services/ai/geminiClient.ts` to route `'asi1'` directly to `callAsiOneStructured()` (with strict JSON Schema passed from `requirementAnalysisService.ts`, `questionsAndScopeService.ts`, and `composerService.ts`), preserving `'gemini'` and `'mock'` with zero silent fallback.
+- Updated `server/package.json` `"benchmark"` script to `"tsx -r dotenv/config src/evaluation/runBenchmarkCli.ts"`.
+- Updated `client/src/types/index.ts`, `DashboardPage.tsx`, and `ClarificationComposerModal.tsx` types to `'asi1' | 'gemini' | 'mock'`.
+
+### 33.3 Phase 5 — Interactive Shared Project Workspace (Backend Foundation)
+- Added `ProjectMember`, `ProjectInvitation` (SHA-256 `tokenHash`, expiration, revocation, single-account acceptance), `ProjectComment`, and `ProjectDecision` models (`server/src/models/`).
+- Added `resolveAnalysisAccess()` (`server/src/services/collaborationAuthService.ts`) enforcing `OWNER`, `TEAM_MEMBER`, and `CLIENT` permissions on every `/api/analyses/:id/workspace/...` endpoint plus `POST /api/invitations/accept`.
+- **Not yet wired in frontend UI:** Shared workspace management drawer and `/invite/:token` page remain follow-up UI tasks.
+
+### 33.4 Phase 5.1 — Isolated Judge Demo Experience (Backend Foundation)
+- Added `isDemo` / `demoExpiresAt` on `User` (`server/src/models/User.ts`).
+- Added `POST /api/demo/session` (rate-limited, creates isolated ephemeral user with `2h` JWT + synthetic seeded project) and `POST /api/demo/reset` (restricted to `isDemo === true` users; returns `403` for real users).
+- **Not yet wired in frontend UI:** "Try Judge Demo" button on `LoginPage.tsx` remains a follow-up UI task.
+
+### 33.5 Deployment Checklist (Render + Vercel + Atlas)
+- **Render Backend Environment Variables:**
+  - `NODE_ENV=production`
+  - `MONGODB_URI=<Atlas connection string>`
+  - `JWT_SECRET=<strong random secret>`
+  - `JWT_EXPIRES_IN=7d`
+  - `TRUST_PROXY_HOPS=1`
+  - `CLIENT_URL=<Vercel production origin>`
+  - `CLIENT_URL_PATTERN=<optional strict Vercel preview regex>`
+  - `AI_PROVIDER=asi1`
+  - `ASI_ONE_API_KEY=<user-entered secret>`
+  - `ASI_ONE_MODEL=asi1-mini`
+  - `GEMINI_API_KEY=<optional, only if switching AI_PROVIDER=gemini>`
+  - `GEMINI_MODEL=gemini-3.5-flash-lite`
+- **Build / Start Commands (Render):** Build `npm ci && npm run build`; Start `npm start`.
+- **Vercel Frontend Environment Variable:** `VITE_API_URL=<Render backend base URL>`.
+- **Database Migration:** Additive only (`Analysis.aiProvider` enum adds `'asi1'`; new collections auto-created with indexes). Zero destructive changes to existing records.
+- **Post-Deploy Smoke Check:** `GET /api/health` → confirm `"status": "ok"` and `"aiProvider": "asi1"`.
+- **Rollback:** Set `AI_PROVIDER=gemini` (with `GEMINI_API_KEY`) on Render and restart, or redeploy previous commit `9fa58fb`.

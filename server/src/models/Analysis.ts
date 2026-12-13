@@ -24,7 +24,7 @@ export interface IAnalysis extends Document {
   dependencyAnalysis: DependencyImpactItem[];
   summaryNotes?: string;
   finalBrief?: string;
-  aiProvider?: 'gemini' | 'mock';
+  aiProvider?: 'asi1' | 'gemini' | 'mock';
   inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT';
   inputFileName?: string;
   briefSourceVersion?: number;
@@ -95,8 +95,8 @@ const analysisSchema = new Schema<IAnalysis>(
     },
     aiProvider: {
       type: String,
-      enum: ['gemini', 'mock'],
-      default: 'gemini',
+      enum: ['asi1', 'gemini', 'mock'],
+      default: 'asi1',
     },
     inputSourceType: {
       type: String,

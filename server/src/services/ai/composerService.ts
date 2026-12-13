@@ -78,6 +78,8 @@ ${questionLines}
       channel === 'EMAIL' ? EMAIL_SYSTEM_INSTRUCTION : SLACK_SYSTEM_INSTRUCTION,
     userPrompt,
     temperature: 0.3,
+    schema: channel === 'EMAIL' ? emailDraftSchema : slackDraftSchema,
+    schemaName: channel === 'EMAIL' ? 'composer_email_draft' : 'composer_slack_draft',
   });
 
   if (channel === 'EMAIL') {

@@ -230,6 +230,8 @@ ${trimmed}
     systemInstruction: REQUIREMENT_SYSTEM_INSTRUCTION,
     userPrompt,
     temperature: 0.15,
+    schema: aiRequirementResponseSchema,
+    schemaName: 'requirement_analysis',
   });
 
   const normalized = Array.isArray(rawJson) && rawJson.length === 1 ? rawJson[0] : rawJson;

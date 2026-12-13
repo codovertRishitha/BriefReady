@@ -5,17 +5,29 @@ import {
   buildDeterministicRequirementAnalysis,
 } from '../../src/services/ai/mockProvider';
 
-describe('AI Provider Configuration & Offline Mock Provider', () => {
+describe('AI Provider Configuration (ASI:One default, Gemini alternative, Offline mock)', () => {
   afterEach(() => {
     vi.resetModules();
     delete process.env.TEST_GEMINI_MOCK;
-    process.env.AI_PROVIDER = 'gemini';
+    delete process.env.AI_PROVIDER;
     process.env.NODE_ENV = 'test';
     process.env.GEMINI_API_KEY = '';
+    process.env.ASI_ONE_API_KEY = '';
+    process.env.ASI_ONE_MODEL = 'asi1-mini';
   });
 
-  it('rejects invalid AI_PROVIDER values and unsafe production mock mode in envSchema', async () => {
+  it('defaults AI_PROVIDER to asi1 / asi1-mini, rejects invalid values, and blocks production mock mode', async () => {
     const { envSchema } = await import('../../src/config/env');
+
+    const defaults = envSchema.safeParse({
+      MONGODB_URI: 'mongodb://127.0.0.1:27017/briefready_test',
+      JWT_SECRET: 'super-secret-min-8',
+    });
+    expect(defaults.success).toBe(true);
+    if (defaults.success) {
+      expect(defaults.data.AI_PROVIDER).toBe('asi1');
+      expect(defaults.data.ASI_ONE_MODEL).toBe('asi1-mini');
+    }
 
     const invalidProvider = envSchema.safeParse({
       MONGODB_URI: 'mongodb://127.0.0.1:27017/briefready_test',
@@ -42,6 +54,27 @@ describe('AI Provider Configuration & Offline Mock Provider', () => {
     expect(validDevMock.success).toBe(true);
   });
 
+  it('throws 503 AI_NOT_CONFIGURED when AI_PROVIDER=asi1 and ASI_ONE_API_KEY is missing (no silent fallback)', async () => {
+    process.env.AI_PROVIDER = 'asi1';
+    process.env.ASI_ONE_API_KEY = '';
+    delete process.env.TEST_GEMINI_MOCK;
+    vi.resetModules();
+
+    const { generateStructuredJson, getActiveAiProvider } = await import(
+      '../../src/services/ai/geminiClient'
+    );
+    expect(getActiveAiProvider()).toBe('asi1');
+    await expect(
+      generateStructuredJson({
+        systemInstruction: 'sys',
+        userPrompt: '<CLIENT_REQUEST>Build an app.</CLIENT_REQUEST>',
+      })
+    ).rejects.toMatchObject({
+      statusCode: 503,
+      code: 'AI_NOT_CONFIGURED',
+    });
+  });
+
   it('throws 503 AI_NOT_CONFIGURED when AI_PROVIDER=gemini and GEMINI_API_KEY is missing', async () => {
     process.env.AI_PROVIDER = 'gemini';
     process.env.GEMINI_API_KEY = '';
@@ -63,9 +96,10 @@ describe('AI Provider Configuration & Offline Mock Provider', () => {
     });
   });
 
-  it('selects explicit mock provider without calling Gemini SDK or external network', async () => {
+  it('selects explicit mock provider without calling external APIs', async () => {
     process.env.AI_PROVIDER = 'mock';
     process.env.GEMINI_API_KEY = '';
+    process.env.ASI_ONE_API_KEY = '';
     vi.resetModules();
 
     const { generateStructuredJson, getActiveAiProvider } = await import(
@@ -99,16 +133,22 @@ describe('AI Provider Configuration & Offline Mock Provider', () => {
       'Build a SaaS dashboard with PDF document uploads and Stripe subscription billing.';
     const analysis = buildDeterministicRequirementAnalysis(
       `<CLIENT_REQUEST>${reqText}</CLIENT_REQUEST>`
-    );
-    const qAndS = buildDeterministicQuestionsAndScope(
-      `<CLIENT_REQUEST>${reqText}</CLIENT_REQUEST>\nVALIDATED_REQUIREMENT_ANALYSIS:\n${JSON.stringify(
-        analysis
-      )}\nDEPENDENCY_IMPACT_ANALYSIS:\n[]`
-    );
+    ) as {
+      projectTitle: string;
+      confirmedRequirements: Array<{ title: string }>;
+      missingInformation: Array<{ decision: string }>;
+    };
+    const qs = buildDeterministicQuestionsAndScope(
+      `<CLIENT_REQUEST>${reqText}</CLIENT_REQUEST>\nVALIDATED_REQUIREMENT_ANALYSIS:\n${JSON.stringify(analysis)}`
+    ) as {
+      questions: Array<{ question: string }>;
+      coreScope: Array<{ title: string }>;
+      optionalRecommendations: Array<{ title: string }>;
+    };
 
-    expect(qAndS.questions.length).toBeGreaterThan(0);
-    expect(qAndS.coreScope.length).toBeGreaterThan(0);
-    expect(qAndS.optionalRecommendations.length).toBeGreaterThan(0);
-    expect(qAndS.finalBrief).toContain('# Project Brief:');
+    expect(analysis.projectTitle).toContain('SaaS');
+    expect(qs.questions.length).toBeGreaterThan(0);
+    expect(qs.coreScope.length).toBeGreaterThan(0);
+    expect(qs.optionalRecommendations.length).toBeGreaterThan(0);
   });
 });

@@ -12,7 +12,7 @@ interface ComposedDraftResponse {
   channel: ComposerChannel;
   subject?: string;
   body: string;
-  aiProvider: 'gemini' | 'mock';
+  aiProvider: 'asi1' | 'gemini' | 'mock';
   questionCount: number;
 }
 
@@ -44,7 +44,7 @@ export function ClarificationComposerModal({
   const [slackBody, setSlackBody] = useState('');
   const [slackDirty, setSlackDirty] = useState(false);
 
-  const [usedProvider, setUsedProvider] = useState<'gemini' | 'mock' | null>(null);
+  const [usedProvider, setUsedProvider] = useState<'asi1' | 'gemini' | 'mock' | null>(null);
   const [generating, setGenerating] = useState(false);
   const generatingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);

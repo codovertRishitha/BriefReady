@@ -5,6 +5,8 @@ export interface IUser extends Document {
   name: string;
   email: string;
   passwordHash: string;
+  isDemo?: boolean;
+  demoExpiresAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -28,6 +30,15 @@ const userSchema = new Schema<IUser>(
     passwordHash: {
       type: String,
       required: true,
+    },
+    isDemo: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    demoExpiresAt: {
+      type: Date,
+      default: null,
     },
   },
   {

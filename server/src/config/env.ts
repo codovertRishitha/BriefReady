@@ -17,7 +17,9 @@ export const envSchema = z
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
     AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
     AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
-    AI_PROVIDER: z.enum(['gemini', 'mock']).default('gemini'),
+    AI_PROVIDER: z.enum(['asi1', 'gemini', 'mock']).default('asi1'),
+    ASI_ONE_API_KEY: z.string().optional().default(''),
+    ASI_ONE_MODEL: z.enum(['asi1-mini', 'asi1', 'asi1-ultra']).default('asi1-mini'),
     GEMINI_API_KEY: z.string().optional().default(''),
     GEMINI_MODEL: z.string().optional().default('gemini-3.5-flash-lite'),
   })

@@ -11,7 +11,7 @@
     "test": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
     "test:all": "vitest run",
-    "benchmark": "tsx src/evaluation/runBenchmarkCli.ts",
+    "benchmark": "tsx -r dotenv/config src/evaluation/runBenchmarkCli.ts",
     "start": "node dist/server.js"
   },
   "dependencies": {

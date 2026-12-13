@@ -88,7 +88,7 @@ export interface Analysis {
   dependencyAnalysis: DependencyImpactItem[];
   summaryNotes?: string;
   finalBrief?: string;
-  aiProvider?: 'gemini' | 'mock';
+  aiProvider?: 'asi1' | 'gemini' | 'mock';
   inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT';
   inputFileName?: string;
   briefSourceVersion?: number;

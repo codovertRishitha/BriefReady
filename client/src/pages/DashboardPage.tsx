@@ -44,12 +44,12 @@ export function DashboardPage() {
   const [readyCount, setReadyCount] = useState(0);
   const [questionCount, setQuestionCount] = useState(0);
   const [loadingRecent, setLoadingRecent] = useState(true);
-  const [aiProvider, setAiProvider] = useState<'gemini' | 'mock' | null>(null);
+  const [aiProvider, setAiProvider] = useState<'asi1' | 'gemini' | 'mock' | null>(null);
 
   useEffect(() => {
     let active = true;
     api
-      .get<{ aiProvider?: 'gemini' | 'mock' }>('/health')
+      .get<{ aiProvider?: 'asi1' | 'gemini' | 'mock' }>('/health')
       .then((h) => {
         if (active && h?.aiProvider) setAiProvider(h.aiProvider);
       })

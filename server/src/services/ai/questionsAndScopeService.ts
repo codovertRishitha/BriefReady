@@ -145,6 +145,8 @@ ${JSON.stringify(dependencies, null, 2)}`;
     systemInstruction: QUESTIONS_AND_SCOPE_SYSTEM_INSTRUCTION,
     userPrompt,
     temperature: 0.25,
+    schema: aiQuestionsAndScopeSchema,
+    schemaName: 'questions_and_scope',
   });
 
   const normalized = Array.isArray(rawJson) && rawJson.length === 1 ? rawJson[0] : rawJson;
