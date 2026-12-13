@@ -1,12 +1,12 @@
 import { NextFunction, Response } from 'express';
 import mongoose from 'mongoose';
 import { AuthenticatedRequest } from '../middleware/auth';
-import { Analysis } from '../models/Analysis';
 import { ClarificationQuestion } from '../models/ClarificationQuestion';
 import {
   composeClarificationDraft,
   ComposerChannel,
 } from '../services/ai/composerService';
+import { resolveAnalysisAccess } from '../services/collaborationAuthService';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../utils/errors';
 
 export async function composeClarification(
@@ -16,17 +16,13 @@ export async function composeClarification(
 ): Promise<void> {
   try {
     const analysisId = String(req.params.id);
-    if (!mongoose.Types.ObjectId.isValid(analysisId)) {
-      throw new NotFoundError('Analysis not found');
+    const access = await resolveAnalysisAccess(analysisId, req.user!.id);
+    if (!access.canTriggerAi) {
+      throw new ForbiddenError(
+        'Only the project owner or editors can trigger AI clarification drafting'
+      );
     }
-
-    const analysis = await Analysis.findById(analysisId).select('userId projectTitle');
-    if (!analysis) {
-      throw new NotFoundError('Analysis not found');
-    }
-    if (String(analysis.userId) !== req.user!.id) {
-      throw new ForbiddenError('You do not have permission to compose messages for this analysis');
-    }
+    const analysis = access.analysis;
 
     const { channel, questionIds } = req.body as {
       channel: ComposerChannel;

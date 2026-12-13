@@ -1173,3 +1173,76 @@ flowchart LR
   - `npm.cmd run typecheck` (`tsc -b`): PASS
   - `npm.cmd run build` (`tsc -b && vite build`): PASS
   - `npx.cmd vitest run --fileParallelism=false --pool=threads src/__tests__/ClarificationComposer.test.tsx src/__tests__/WorkspaceAndDemo.test.tsx`: PASS (2/2 files, 6/6 tests)
+
+---
+
+## 38. Milestone 2 — Two-Tier Workspace Architecture & Collaboration Overhaul
+
+**Branch:** `kavish` (based on `b30a434`). No pushes performed; one scoped local commit created.
+
+### 38.1 Architecture & New Models
+- **Two independent permission layers:**
+  1. **Workspace Layer:** `WORKSPACE_OWNER`, `WORKSPACE_ADMIN`, `WORKSPACE_MEMBER` (enforced by `server/src/services/workspaceAuthService.ts`).
+  2. **Project Layer:** `PROJECT_OWNER`, `EDITOR`, `CLIENT_REVIEWER`, `VIEWER` (enforced by `server/src/services/collaborationAuthService.ts`).
+- **Isolation guarantee:** `resolveAnalysisAccess` inspects **only** `Analysis.userId` and explicit `ProjectMember` records. Workspace membership — including `WORKSPACE_OWNER` and `WORKSPACE_ADMIN` — **never** grants access to any project's contents.
+- **Single-workspace association:** `Analysis.workspaceId` (`ObjectId | null`, default `null`) represents either a private project (`null`) or a project associated with exactly one workspace.
+- **New Mongoose models:**
+  - `server/src/models/Workspace.ts` (includes hashed, expirable, revocable shareable invite link metadata)
+  - `server/src/models/WorkspaceMember.ts` (unique `{ workspaceId, userId }`)
+  - `server/src/models/WorkspaceInvitation.ts` (hashed tokens, partial unique active `{ workspaceId, email }`, resend count)
+  - `server/src/models/WorkspaceJoinRequest.ts` (partial unique `PENDING` `{ workspaceId, userId }`)
+  - `server/src/models/ProjectAccessRequest.ts` (partial unique `PENDING` `{ analysisId, userId }`)
+- **Updated Mongoose models:**
+  - `server/src/models/Analysis.ts` — added `workspaceId` + compound index `{ workspaceId: 1, updatedAt: -1 }`.
+  - `server/src/models/ProjectMember.ts` — expanded enum to include new roles + legacy aliases (`OWNER`, `TEAM_MEMBER`, `CLIENT`) with `normalizeProjectRole()`.
+  - `server/src/models/ProjectInvitation.ts` — expanded enum + `normalizeInviteRole()`; new writes always use normalized roles.
+  - `server/src/models/ClarificationQuestion.ts` — added `clientResponse`, `clientRespondedBy`, `clientRespondedAt` for `CLIENT_REVIEWER` answers while unresolved.
+
+### 38.2 Backend APIs
+- **New Workspace APIs (`/api/workspaces`, `server/src/routes/workspacesRoutes.ts`):**
+  - `GET /api/workspaces`, `POST /api/workspaces`
+  - `GET /api/workspaces/:workspaceId`, `PATCH /api/workspaces/:workspaceId`, `DELETE /api/workspaces/:workspaceId` (preserves all projects as `workspaceId: null` private projects)
+  - `POST /api/workspaces/:workspaceId/transfer-ownership`
+  - `PATCH /api/workspaces/:workspaceId/members/:memberId`, `DELETE /api/workspaces/:workspaceId/members/:memberId` (revokes dependent project memberships and converts departing owner's projects in that workspace to private)
+  - `POST /api/workspaces/:workspaceId/invitations`, `POST .../invitations/:inviteId/resend`, `DELETE .../invitations/:inviteId`, `POST /api/workspaces/invitations/accept`
+  - `POST /api/workspaces/:workspaceId/invite-link`, `DELETE /api/workspaces/:workspaceId/invite-link`, `GET /api/workspaces/join/:token`, `POST /api/workspaces/join/:token`
+  - `POST /api/workspaces/:workspaceId/join-requests/:requestId/review`
+  - `POST /api/workspaces/:workspaceId/projects/:analysisId/request-access`
+- **Updated Project Collaboration APIs (`server/src/routes/workspaceRoutes.ts` & `analysisRoutes.ts`):**
+  - `PATCH /api/analyses/:id/workspace/settings` — associate with one workspace the owner belongs to, or set private (`null`).
+  - `POST /api/analyses/:id/workspace/members` — explicitly grant a workspace member a project role.
+  - `PATCH /api/analyses/:id/workspace/members/:memberId` — change project member role.
+  - `POST /api/analyses/:id/workspace/access-requests/:requestId/review` — approve/reject pending access requests.
+  - `POST /api/analyses/:id/questions/:questionId/answer` — allows `PROJECT_OWNER`, `EDITOR`, and `CLIENT_REVIEWER` to submit/edit their own answer while unresolved; blocks `VIEWER`.
+  - Updated `analysisController`, `questionController`, `scopeController`, `composerController`, and `briefController` to enforce `resolveAnalysisAccess` capabilities consistently (`VIEWER` read-only, `CLIENT_REVIEWER` cannot edit requirements/scope or trigger AI, `EDITOR` cannot delete project or manage membership).
+
+### 38.3 Dedicated Frontend
+- `client/src/pages/WorkspacesPage.tsx` (`/workspaces`) — overview cards, role badges, counts, create workspace modal, join-by-link modal.
+- `client/src/pages/WorkspaceDetailPage.tsx` (`/workspaces/:workspaceId`) — tabs for Projects (accessible + metadata-only discoverable projects with Request Access), Members, Invitations & Links, Join Requests, and Settings.
+- `client/src/pages/WorkspaceInviteAcceptPage.tsx` (`/workspaces/invite/:token`, `/workspaces/join/:token`) — handles unauthenticated sign-in/register redirects and authenticated accept/request-to-join.
+- `client/src/components/common/WorkspacePanel.tsx` — upgraded with Privacy/Workspace selector, explicit workspace member granting, role changes, pending access request review, and role-aware controls (`VIEWER` read-only).
+- `client/src/components/layout/AppShell.tsx` & `client/src/App.tsx` — added **Workspaces** nav link and routes.
+
+### 38.4 Legacy Migration & Indexes
+- **Migration script:** `server/src/scripts/migrateProjectRoles.ts` (`npm run db:migrate-roles` dry-run by default; `--apply` to update). Idempotently maps `OWNER→PROJECT_OWNER`, `TEAM_MEMBER→EDITOR`, `CLIENT→CLIENT_REVIEWER` on `ProjectMember` and `TEAM_MEMBER→EDITOR`, `CLIENT→CLIENT_REVIEWER` on `ProjectInvitation`. Never deletes records.
+- **Indexes:** Added `Workspace`, `WorkspaceMember`, `WorkspaceInvitation`, `WorkspaceJoinRequest`, and `ProjectAccessRequest` to `server/src/scripts/createIndexes.ts` (uses idempotent `createIndexes()`, never `syncIndexes()`).
+- **Manual Atlas deployment step:** Run `npm run db:indexes` and `npm run db:migrate-roles` (dry-run first, then `-- --apply`) against Atlas with a user holding `readWrite` + `createIndex` permissions. Not executed against production in this milestone.
+
+### 38.5 Verification Results
+- **Server:**
+  - `npm.cmd run typecheck` (`tsc --noEmit`): **PASS**
+  - `npm.cmd run build` (`tsc`): **PASS**
+  - `TEST_MONGODB_URI=mongodb://127.0.0.1:27017/briefready_test` integration tests:
+    - `tests/integration/workspacesOverhaul.integration.test.ts`: **PASS** (2/2 — two-tier isolation, invite/join-request/approval, Workspace Admin boundaries, project privacy, `CLIENT_REVIEWER`/`VIEWER` guards, safe workspace deletion, idempotent role migration). Also wrapped env mock flags in `vi.hoisted(...)` after the initial run noticed `beforeAll` ran after static `app` import.
+    - `tests/integration/workspaceAndDemo.integration.test.ts`: **PASS** (1/1 — updated 4 legacy role assertions to `CLIENT_REVIEWER`/`EDITOR`).
+    - `tests/integration/composer.integration.test.ts`: **PASS** (2/2)
+    - `tests/integration/api.integration.test.ts`: **PASS** (3/3)
+- **Client:**
+  - `npm.cmd run typecheck` (`tsc -b`): **PASS** (after replacing missing `EmptyState` import in `WorkspacesPage.tsx` with `<Card>`)
+  - `npm.cmd run build` (`tsc -b && vite build`): **PASS**
+  - `npx.cmd vitest run --fileParallelism=false --pool=forks src/__tests__/WorkspaceAndDemo.test.tsx`: **PASS** (3/3)
+
+### 38.6 Remaining Limitations
+- Production Atlas indexes and legacy role migration have not been executed yet (manual deployment steps above).
+- Client-side `CLARIFICATION` question answer input UI on `ClarificationScopePage.tsx` can be wired to the new `POST /api/analyses/:id/questions/:questionId/answer` endpoint in a follow-up UI pass.
+- No email sending is configured (invitations produce copyable secure links, consistent with Round 3 decisions).

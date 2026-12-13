@@ -1,18 +1,30 @@
 import mongoose from 'mongoose';
 import { Analysis, IAnalysis } from '../models/Analysis';
-import { ProjectMember, ProjectRole } from '../models/ProjectMember';
+import {
+  NormalizedProjectRole,
+  normalizeProjectRole,
+  ProjectMember,
+} from '../models/ProjectMember';
 import { ForbiddenError, NotFoundError } from '../utils/errors';
 
 export interface AnalysisAccessResult {
   analysis: IAnalysis;
-  role: ProjectRole;
+  role: NormalizedProjectRole;
   isOwner: boolean;
   canManageMembers: boolean;
   canEditRequirements: boolean;
+  canTriggerAi: boolean;
+  canAnswerQuestions: boolean;
   canApproveScope: boolean;
   canComment: boolean;
+  canDeleteProject: boolean;
 }
 
+/**
+ * Resolves project-level authorization strictly from project ownership or an explicit
+ * ProjectMember record. Workspace membership (including WORKSPACE_OWNER / WORKSPACE_ADMIN)
+ * MUST NEVER grant access to a project.
+ */
 export async function resolveAnalysisAccess(
   analysisId: string,
   userId: string
@@ -27,15 +39,7 @@ export async function resolveAnalysisAccess(
   }
 
   if (String(analysis.userId) === userId) {
-    return {
-      analysis,
-      role: 'OWNER',
-      isOwner: true,
-      canManageMembers: true,
-      canEditRequirements: true,
-      canApproveScope: true,
-      canComment: true,
-    };
+    return buildAccessResult(analysis, 'PROJECT_OWNER');
   }
 
   const membership = await ProjectMember.findOne({
@@ -44,17 +48,30 @@ export async function resolveAnalysisAccess(
   });
 
   if (!membership) {
-    throw new ForbiddenError('You do not have access to this project workspace');
+    throw new ForbiddenError('You do not have access to this project');
   }
 
-  const role = membership.role;
+  return buildAccessResult(analysis, normalizeProjectRole(membership.role));
+}
+
+function buildAccessResult(
+  analysis: IAnalysis,
+  role: NormalizedProjectRole
+): AnalysisAccessResult {
+  const isOwner = role === 'PROJECT_OWNER';
+  const isEditor = role === 'EDITOR';
+  const isClientReviewer = role === 'CLIENT_REVIEWER';
+
   return {
     analysis,
     role,
-    isOwner: role === 'OWNER',
-    canManageMembers: role === 'OWNER',
-    canEditRequirements: role === 'OWNER' || role === 'TEAM_MEMBER',
-    canApproveScope: role === 'OWNER' || role === 'CLIENT',
-    canComment: true,
+    isOwner,
+    canManageMembers: isOwner,
+    canEditRequirements: isOwner || isEditor,
+    canTriggerAi: isOwner || isEditor,
+    canAnswerQuestions: isOwner || isEditor || isClientReviewer,
+    canApproveScope: isOwner || isClientReviewer,
+    canComment: isOwner || isEditor || isClientReviewer,
+    canDeleteProject: isOwner,
   };
 }

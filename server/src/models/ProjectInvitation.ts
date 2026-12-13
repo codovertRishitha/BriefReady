@@ -1,6 +1,23 @@
 import mongoose, { Document, Schema } from 'mongoose';
 
-export type InviteRole = 'TEAM_MEMBER' | 'CLIENT';
+export type NormalizedInviteRole = 'EDITOR' | 'CLIENT_REVIEWER' | 'VIEWER';
+export type LegacyInviteRole = 'TEAM_MEMBER' | 'CLIENT';
+export type InviteRole = NormalizedInviteRole | LegacyInviteRole;
+
+export function normalizeInviteRole(role: string): NormalizedInviteRole | null {
+  switch (role) {
+    case 'TEAM_MEMBER':
+    case 'EDITOR':
+      return 'EDITOR';
+    case 'CLIENT':
+    case 'CLIENT_REVIEWER':
+      return 'CLIENT_REVIEWER';
+    case 'VIEWER':
+      return 'VIEWER';
+    default:
+      return null;
+  }
+}
 
 export interface IProjectInvitation extends Document {
   _id: mongoose.Types.ObjectId;
@@ -32,7 +49,7 @@ const projectInvitationSchema = new Schema<IProjectInvitation>(
     },
     role: {
       type: String,
-      enum: ['TEAM_MEMBER', 'CLIENT'],
+      enum: ['EDITOR', 'CLIENT_REVIEWER', 'VIEWER', 'TEAM_MEMBER', 'CLIENT'],
       required: true,
     },
     createdBy: {
@@ -64,6 +81,7 @@ const projectInvitationSchema = new Schema<IProjectInvitation>(
     toJSON: {
       transform(_doc, ret: Record<string, unknown>) {
         ret.id = String(ret._id);
+        ret.role = normalizeInviteRole(String(ret.role)) ?? ret.role;
         delete ret._id;
         delete ret.__v;
         delete ret.tokenHash;

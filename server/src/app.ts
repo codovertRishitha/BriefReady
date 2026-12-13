@@ -9,6 +9,7 @@ import authRoutes from './routes/authRoutes';
 import settingsRoutes from './routes/settingsRoutes';
 import shareRoutes from './routes/shareRoutes';
 import workspaceRoutes from './routes/workspaceRoutes';
+import workspacesRoutes from './routes/workspacesRoutes';
 import { getActiveAiProvider } from './services/ai/geminiClient';
 
 const app = express();
@@ -66,6 +67,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/analyses', analysisRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/shared', shareRoutes);
+app.use('/api/workspaces', workspacesRoutes);
 app.use('/api', workspaceRoutes);
 
 app.use((_req, res) => {

@@ -69,7 +69,7 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
       .post('/api/invitations/accept')
       .send({ token: clientToken });
     expect(acceptClient.status).toBe(200);
-    expect(acceptClient.body.data.role).toBe('CLIENT');
+    expect(acceptClient.body.data.role).toBe('CLIENT_REVIEWER');
 
     // Reusing client token by another account is rejected
     const reuseByOutsider = await outsider.agent
@@ -81,7 +81,7 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
       .post('/api/invitations/accept')
       .send({ token: memberToken });
     expect(acceptMember.status).toBe(200);
-    expect(acceptMember.body.data.role).toBe('TEAM_MEMBER');
+    expect(acceptMember.body.data.role).toBe('EDITOR');
 
     // Client can read the invited project, sees it in list (no duplicates, no owner shareLinks),
     // and can comment & approve scope, but CANNOT invite members or mutate/delete analysis directly
@@ -95,7 +95,7 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
       (a) => a.id === analysisId
     );
     expect(clientMatched).toHaveLength(1);
-    expect(clientMatched[0].memberRole).toBe('CLIENT');
+    expect(clientMatched[0].memberRole).toBe('CLIENT_REVIEWER');
 
     expect((await client.agent.delete(`/api/analyses/${analysisId}`)).status).toBe(403);
     expect(
@@ -153,7 +153,7 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
     expect(summaryRes.body.data.comments).toHaveLength(2);
     expect(summaryRes.body.data.decisions).toHaveLength(1);
     const memberRecord = (summaryRes.body.data.members as Array<{ id: string; role: string }>).find(
-      (m) => m.role === 'TEAM_MEMBER'
+      (m) => m.role === 'EDITOR'
     )!;
 
     const removeRes = await owner.agent.delete(

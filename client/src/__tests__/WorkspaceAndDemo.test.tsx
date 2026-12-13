@@ -49,26 +49,33 @@ describe('WorkspacePanel & AcceptInvitePage', () => {
     mockUser = { id: 'u1', name: 'Owner User', email: 'owner@example.com' };
   });
 
-  it('renders members, creates invite link, posts comment, and records scope approval for OWNER', async () => {
-    mockGet.mockResolvedValue({
-      role: 'OWNER',
-      permissions: {
-        canManageMembers: true,
-        canEditRequirements: true,
-        canApproveScope: true,
-        canComment: true,
-      },
-      owner: { name: 'Owner User', email: 'owner@example.com' },
-      members: [],
-      invitations: [
-        {
-          id: 'inv1',
-          role: 'CLIENT',
-          expiresAt: new Date(Date.now() + 86400000).toISOString(),
+  it('renders members, creates invite link, posts comment, and records scope approval for PROJECT_OWNER', async () => {
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === '/workspaces') return [];
+      return {
+        role: 'PROJECT_OWNER',
+        workspaceId: null,
+        workspace: null,
+        permissions: {
+          canManageMembers: true,
+          canEditRequirements: true,
+          canApproveScope: true,
+          canComment: true,
         },
-      ],
-      comments: [],
-      decisions: [],
+        owner: { name: 'Owner User', email: 'owner@example.com' },
+        members: [],
+        grantableWorkspaceMembers: [],
+        accessRequests: [],
+        invitations: [
+          {
+            id: 'inv1',
+            role: 'CLIENT_REVIEWER',
+            expiresAt: new Date(Date.now() + 86400000).toISOString(),
+          },
+        ],
+        comments: [],
+        decisions: [],
+      };
     });
     mockPost.mockImplementation(async (path: string) => {
       if (path.endsWith('/invitations')) {
@@ -80,32 +87,34 @@ describe('WorkspacePanel & AcceptInvitePage', () => {
 
     const user = userEvent.setup();
     render(
-      <ToastProvider>
-        <WorkspacePanel
-          analysisId="a1"
-          scopeItems={[
-            {
-              id: 's1',
-              analysisId: 'a1',
-              title: 'Checkout Flow',
-              description: 'Stripe checkout',
-              whySuggested: 'Requested',
-              potentialBenefit: 'Payments',
-              relatedRequirement: 'Payments',
-              category: 'Core',
-              selected: true,
-              isOptionalRecommendation: false,
-              priority: 'HIGH',
-              order: 1,
-              createdAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-            },
-          ]}
-        />
-      </ToastProvider>
+      <MemoryRouter>
+        <ToastProvider>
+          <WorkspacePanel
+            analysisId="a1"
+            scopeItems={[
+              {
+                id: 's1',
+                analysisId: 'a1',
+                title: 'Checkout Flow',
+                description: 'Stripe checkout',
+                whySuggested: 'Requested',
+                potentialBenefit: 'Payments',
+                relatedRequirement: 'Payments',
+                category: 'Core',
+                selected: true,
+                isOptionalRecommendation: false,
+                priority: 'HIGH',
+                order: 1,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              },
+            ]}
+          />
+        </ToastProvider>
+      </MemoryRouter>
     );
 
-    expect(await screen.findByText('Your Role: OWNER')).toBeInTheDocument();
+    expect(await screen.findByText('Your Role: PROJECT_OWNER')).toBeInTheDocument();
     expect(screen.getByText('Owner User')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /create invite link/i }));
@@ -127,9 +136,9 @@ describe('WorkspacePanel & AcceptInvitePage', () => {
     expect(mockDelete).toHaveBeenCalledWith('/analyses/a1/workspace/invitations/inv1');
   });
 
-  it('hides invite management and scope approval options for TEAM_MEMBER role', async () => {
+  it('hides invite management and scope approval options for EDITOR role', async () => {
     mockGet.mockResolvedValue({
-      role: 'TEAM_MEMBER',
+      role: 'EDITOR',
       permissions: {
         canManageMembers: false,
         canEditRequirements: true,
@@ -144,12 +153,14 @@ describe('WorkspacePanel & AcceptInvitePage', () => {
     });
 
     render(
-      <ToastProvider>
-        <WorkspacePanel analysisId="a1" scopeItems={[]} />
-      </ToastProvider>
+      <MemoryRouter>
+        <ToastProvider>
+          <WorkspacePanel analysisId="a1" scopeItems={[]} />
+        </ToastProvider>
+      </MemoryRouter>
     );
 
-    expect(await screen.findByText('Your Role: TEAM_MEMBER')).toBeInTheDocument();
+    expect(await screen.findByText('Your Role: EDITOR')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /create invite link/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /approve scope/i })).not.toBeInTheDocument();
   });

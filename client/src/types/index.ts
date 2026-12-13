@@ -3,6 +3,8 @@ export type AnalysisStatus = 'DRAFT' | 'IN_REVIEW' | 'READY';
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ShareScope = 'FULL' | 'ANALYSIS' | 'QUESTIONS' | 'SCOPE';
 export type BriefSyncStatus = 'SYNCED' | 'OUT_OF_DATE' | 'MANUAL_OVERRIDE' | 'FAILED';
+export type WorkspaceRole = 'WORKSPACE_OWNER' | 'WORKSPACE_ADMIN' | 'WORKSPACE_MEMBER';
+export type NormalizedProjectRole = 'PROJECT_OWNER' | 'EDITOR' | 'CLIENT_REVIEWER' | 'VIEWER';
 
 export interface User {
   id: string;
@@ -77,6 +79,7 @@ export interface DependencyImpactItem {
 export interface Analysis {
   id: string;
   userId: string;
+  workspaceId?: string | null;
   projectTitle: string;
   originalRequest: string;
   status: AnalysisStatus;
@@ -137,6 +140,9 @@ export interface ClarificationQuestion {
   whyItMatters: string;
   priority: PriorityLevel;
   resolved?: boolean;
+  clientResponse?: string;
+  clientRespondedBy?: string | null;
+  clientRespondedAt?: string | null;
   deletedAt?: string | null;
   order: number;
   createdAt: string;
@@ -175,4 +181,28 @@ export interface AnalysisBundle {
   deletedQuestions?: ClarificationQuestion[];
   scopeItems: ScopeItem[];
   shareLinks?: ShareLink[];
+  access?: {
+    role: NormalizedProjectRole;
+    permissions: {
+      canManageMembers: boolean;
+      canEditRequirements: boolean;
+      canTriggerAi: boolean;
+      canAnswerQuestions: boolean;
+      canApproveScope: boolean;
+      canComment: boolean;
+      canDeleteProject: boolean;
+    };
+  };
+}
+
+export interface WorkspaceSummaryItem {
+  id: string;
+  name: string;
+  description: string;
+  ownerId: string;
+  role: WorkspaceRole;
+  memberCount: number;
+  accessibleProjectCount: number;
+  createdAt: string;
+  updatedAt: string;
 }

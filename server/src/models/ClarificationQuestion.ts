@@ -10,6 +10,9 @@ export interface IClarificationQuestion extends Document {
   whyItMatters: string;
   priority: PriorityLevel;
   resolved: boolean;
+  clientResponse?: string;
+  clientRespondedBy?: mongoose.Types.ObjectId | null;
+  clientRespondedAt?: Date | null;
   deletedAt?: Date | null;
   order: number;
   createdAt: Date;
@@ -52,6 +55,21 @@ const clarificationQuestionSchema = new Schema<IClarificationQuestion>(
     resolved: {
       type: Boolean,
       default: false,
+    },
+    clientResponse: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 3000,
+    },
+    clientRespondedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    clientRespondedAt: {
+      type: Date,
+      default: null,
     },
     deletedAt: {
       type: Date,

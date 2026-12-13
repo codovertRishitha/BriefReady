@@ -1,6 +1,36 @@
 import mongoose, { Document, Schema } from 'mongoose';
 
-export type ProjectRole = 'OWNER' | 'TEAM_MEMBER' | 'CLIENT';
+export type NormalizedProjectRole = 'PROJECT_OWNER' | 'EDITOR' | 'CLIENT_REVIEWER' | 'VIEWER';
+export type LegacyProjectRole = 'OWNER' | 'TEAM_MEMBER' | 'CLIENT';
+export type ProjectRole = NormalizedProjectRole | LegacyProjectRole;
+
+export const NEW_PROJECT_ROLES: readonly NormalizedProjectRole[] = [
+  'PROJECT_OWNER',
+  'EDITOR',
+  'CLIENT_REVIEWER',
+  'VIEWER',
+];
+
+export const ASSIGNABLE_PROJECT_ROLES: readonly Exclude<NormalizedProjectRole, 'PROJECT_OWNER'>[] =
+  ['EDITOR', 'CLIENT_REVIEWER', 'VIEWER'];
+
+export function normalizeProjectRole(role: string): NormalizedProjectRole {
+  switch (role) {
+    case 'OWNER':
+    case 'PROJECT_OWNER':
+      return 'PROJECT_OWNER';
+    case 'TEAM_MEMBER':
+    case 'EDITOR':
+      return 'EDITOR';
+    case 'CLIENT':
+    case 'CLIENT_REVIEWER':
+      return 'CLIENT_REVIEWER';
+    case 'VIEWER':
+      return 'VIEWER';
+    default:
+      return 'VIEWER';
+  }
+}
 
 export interface IProjectMember extends Document {
   _id: mongoose.Types.ObjectId;
@@ -29,7 +59,15 @@ const projectMemberSchema = new Schema<IProjectMember>(
     },
     role: {
       type: String,
-      enum: ['OWNER', 'TEAM_MEMBER', 'CLIENT'],
+      enum: [
+        'PROJECT_OWNER',
+        'EDITOR',
+        'CLIENT_REVIEWER',
+        'VIEWER',
+        'OWNER',
+        'TEAM_MEMBER',
+        'CLIENT',
+      ],
       required: true,
     },
     invitedBy: {
@@ -47,6 +85,7 @@ const projectMemberSchema = new Schema<IProjectMember>(
     toJSON: {
       transform(_doc, ret: Record<string, unknown>) {
         ret.id = String(ret._id);
+        ret.role = normalizeProjectRole(String(ret.role));
         delete ret._id;
         delete ret.__v;
         return ret;

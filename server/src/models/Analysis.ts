@@ -13,6 +13,7 @@ export type BriefSyncStatus = 'SYNCED' | 'OUT_OF_DATE' | 'MANUAL_OVERRIDE' | 'FA
 export interface IAnalysis extends Document {
   _id: mongoose.Types.ObjectId;
   userId: mongoose.Types.ObjectId;
+  workspaceId?: mongoose.Types.ObjectId | null;
   projectTitle: string;
   originalRequest: string;
   status: AnalysisStatus;
@@ -44,6 +45,12 @@ const analysisSchema = new Schema<IAnalysis>(
       type: Schema.Types.ObjectId,
       ref: 'User',
       required: true,
+      index: true,
+    },
+    workspaceId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Workspace',
+      default: null,
       index: true,
     },
     projectTitle: {
@@ -143,6 +150,7 @@ const analysisSchema = new Schema<IAnalysis>(
       transform(_doc, ret: Record<string, unknown>) {
         ret.id = String(ret._id);
         ret.userId = String(ret.userId);
+        ret.workspaceId = ret.workspaceId ? String(ret.workspaceId) : null;
         delete ret._id;
         delete ret.__v;
         return ret;
@@ -152,5 +160,6 @@ const analysisSchema = new Schema<IAnalysis>(
 );
 
 analysisSchema.index({ userId: 1, updatedAt: -1 });
+analysisSchema.index({ workspaceId: 1, updatedAt: -1 });
 
 export const Analysis = mongoose.model<IAnalysis>('Analysis', analysisSchema);

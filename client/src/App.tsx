@@ -12,6 +12,9 @@ import { LandingPage } from './pages/LandingPage';
 import { RequirementAnalysisPage } from './pages/RequirementAnalysisPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SharedBriefPage } from './pages/SharedBriefPage';
+import { WorkspaceDetailPage } from './pages/WorkspaceDetailPage';
+import { WorkspaceInviteAcceptPage } from './pages/WorkspaceInviteAcceptPage';
+import { WorkspacesPage } from './pages/WorkspacesPage';
 
 export function App() {
   return (
@@ -25,6 +28,14 @@ export function App() {
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/shared/:token" element={<SharedBriefPage />} />
               <Route path="/invite/:token" element={<AcceptInvitePage />} />
+              <Route
+                path="/workspaces/invite/:token"
+                element={<WorkspaceInviteAcceptPage mode="invite" />}
+              />
+              <Route
+                path="/workspaces/join/:token"
+                element={<WorkspaceInviteAcceptPage mode="join" />}
+              />
 
               <Route
                 path="/dashboard"
@@ -39,6 +50,22 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <HistoryPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/workspaces"
+                element={
+                  <ProtectedRoute>
+                    <WorkspacesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/workspaces/:workspaceId"
+                element={
+                  <ProtectedRoute>
+                    <WorkspaceDetailPage />
                   </ProtectedRoute>
                 }
               />

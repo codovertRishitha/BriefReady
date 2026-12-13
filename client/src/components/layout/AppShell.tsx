@@ -1,4 +1,5 @@
 import {
+  Building2,
   ChevronDown,
   History,
   LayoutDashboard,
@@ -43,6 +44,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   const navItems = [
     { to: '/dashboard', label: 'New Analysis', icon: PlusCircle, end: true },
     { to: '/history', label: 'History', icon: History, end: false },
+    { to: '/workspaces', label: 'Workspaces', icon: Building2, end: false },
     { to: '/settings', label: 'Settings', icon: Settings, end: false },
   ];
 

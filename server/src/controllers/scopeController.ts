@@ -4,18 +4,13 @@ import { AuthenticatedRequest } from '../middleware/auth';
 import { Analysis } from '../models/Analysis';
 import { ScopeItem } from '../models/ScopeItem';
 import { trySyncBriefAfterMutation } from '../services/briefSyncService';
+import { resolveAnalysisAccess } from '../services/collaborationAuthService';
 import { ForbiddenError, NotFoundError } from '../utils/errors';
 
-async function verifyAnalysisOwnership(analysisId: string, userId: string): Promise<void> {
-  if (!mongoose.Types.ObjectId.isValid(analysisId)) {
-    throw new NotFoundError('Analysis not found');
-  }
-  const analysis = await Analysis.findById(analysisId).select('userId');
-  if (!analysis) {
-    throw new NotFoundError('Analysis not found');
-  }
-  if (String(analysis.userId) !== userId) {
-    throw new ForbiddenError('You do not have permission to modify this analysis');
+async function requireScopeEditor(analysisId: string, userId: string): Promise<void> {
+  const access = await resolveAnalysisAccess(analysisId, userId);
+  if (!access.canEditRequirements) {
+    throw new ForbiddenError('Only the project owner or editors can modify scope items');
   }
 }
 
@@ -26,7 +21,7 @@ export async function getScopeItems(
 ): Promise<void> {
   try {
     const analysisId = String(req.params.id);
-    await verifyAnalysisOwnership(analysisId, req.user!.id);
+    await resolveAnalysisAccess(analysisId, req.user!.id);
     const items = await ScopeItem.find({ analysisId }).sort({
       order: 1,
       createdAt: 1,
@@ -47,7 +42,7 @@ export async function createScopeItem(
 ): Promise<void> {
   try {
     const analysisId = String(req.params.id);
-    await verifyAnalysisOwnership(analysisId, req.user!.id);
+    await requireScopeEditor(analysisId, req.user!.id);
     const count = await ScopeItem.countDocuments({
       analysisId,
       isOptionalRecommendation: Boolean(req.body.isOptionalRecommendation),
@@ -78,7 +73,7 @@ export async function updateScopeItem(
 ): Promise<void> {
   try {
     const analysisId = String(req.params.id);
-    await verifyAnalysisOwnership(analysisId, req.user!.id);
+    await requireScopeEditor(analysisId, req.user!.id);
     const { id, ...updates } = req.body as { id: string; [key: string]: unknown };
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -114,7 +109,7 @@ export async function bulkUpdateScopeItems(
 ): Promise<void> {
   try {
     const analysisId = String(req.params.id);
-    await verifyAnalysisOwnership(analysisId, req.user!.id);
+    await requireScopeEditor(analysisId, req.user!.id);
     const { action, isOptionalRecommendation } = req.body as {
       action: 'SELECT_ALL' | 'CLEAR_ALL';
       isOptionalRecommendation: boolean;
@@ -149,7 +144,7 @@ export async function deleteScopeItem(
 ): Promise<void> {
   try {
     const analysisId = String(req.params.id);
-    await verifyAnalysisOwnership(analysisId, req.user!.id);
+    await requireScopeEditor(analysisId, req.user!.id);
     const itemId = String(req.params.itemId);
 
     if (!mongoose.Types.ObjectId.isValid(itemId)) {

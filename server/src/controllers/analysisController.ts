@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { Analysis } from '../models/Analysis';
 import { ClarificationQuestion } from '../models/ClarificationQuestion';
-import { ProjectMember } from '../models/ProjectMember';
+import { normalizeProjectRole, ProjectMember } from '../models/ProjectMember';
 import { ScopeItem } from '../models/ScopeItem';
 import { ShareLink } from '../models/ShareLink';
 import { resolveAnalysisAccess } from '../services/collaborationAuthService';
@@ -233,7 +233,9 @@ export async function listAnalyses(
     const memberships = await ProjectMember.find({ userId: req.user!.id })
       .select('analysisId role')
       .lean();
-    const memberRoleMap = new Map(memberships.map((m) => [String(m.analysisId), m.role]));
+    const memberRoleMap = new Map(
+      memberships.map((m) => [String(m.analysisId), normalizeProjectRole(m.role)])
+    );
     const memberAnalysisIds = memberships.map((m) => m.analysisId);
 
     const accessClauses: Record<string, unknown>[] = [{ userId: req.user!.id }];
@@ -300,7 +302,11 @@ export async function listAnalyses(
             ? `${a.originalRequest.slice(0, 160)}...`
             : a.originalRequest,
         status: a.status,
-        memberRole: String(a.userId) === req.user!.id ? 'OWNER' : memberRoleMap.get(id) ?? 'CLIENT',
+        workspaceId: a.workspaceId ? String(a.workspaceId) : null,
+        memberRole:
+          String(a.userId) === req.user!.id
+            ? 'PROJECT_OWNER'
+            : memberRoleMap.get(id) ?? 'VIEWER',
         counts: {
           confirmed: Array.isArray(a.confirmedRequirements) ? a.confirmedRequirements.length : 0,
           unclear: Array.isArray(a.unclearRequirements) ? a.unclearRequirements.length : 0,
@@ -355,6 +361,18 @@ export async function getAnalysis(
         deletedQuestions: deletedQuestions.map((q) => q.toJSON()),
         scopeItems: scopeItems.map((s) => s.toJSON()),
         shareLinks: shareLinks.map((l) => l.toJSON()),
+        access: {
+          role: access.role,
+          permissions: {
+            canManageMembers: access.canManageMembers,
+            canEditRequirements: access.canEditRequirements,
+            canTriggerAi: access.canTriggerAi,
+            canAnswerQuestions: access.canAnswerQuestions,
+            canApproveScope: access.canApproveScope,
+            canComment: access.canComment,
+            canDeleteProject: access.canDeleteProject,
+          },
+        },
       },
     });
   } catch (err) {
@@ -368,7 +386,11 @@ export async function updateAnalysis(
   next: NextFunction
 ): Promise<void> {
   try {
-    const analysis = await getOwnedAnalysisOrThrow(String(req.params.id), req.user!.id);
+    const access = await resolveAnalysisAccess(String(req.params.id), req.user!.id);
+    if (!access.canEditRequirements) {
+      throw new ForbiddenError('Only the project owner or editors can update this analysis');
+    }
+    const analysis = access.analysis;
 
     const allowedFields = [
       'projectTitle',
@@ -448,7 +470,11 @@ export async function updateRequirement(
   next: NextFunction
 ): Promise<void> {
   try {
-    const analysis = await getOwnedAnalysisOrThrow(String(req.params.id), req.user!.id);
+    const access = await resolveAnalysisAccess(String(req.params.id), req.user!.id);
+    if (!access.canEditRequirements) {
+      throw new ForbiddenError('Only the project owner or editors can edit requirements');
+    }
+    const analysis = access.analysis;
     const reqId = String(req.params.reqId).trim();
     if (!reqId) {
       throw new NotFoundError('Requirement not found');
@@ -720,7 +746,11 @@ export async function deleteAnalysis(
   next: NextFunction
 ): Promise<void> {
   try {
-    const analysis = await getOwnedAnalysisOrThrow(String(req.params.id), req.user!.id);
+    const access = await resolveAnalysisAccess(String(req.params.id), req.user!.id);
+    if (!access.canDeleteProject) {
+      throw new ForbiddenError('Only the project owner can delete this project');
+    }
+    const analysis = access.analysis;
 
     await Promise.all([
       ClarificationQuestion.deleteMany({ analysisId: analysis._id }),

@@ -10,6 +10,7 @@ import {
   updateRequirement,
 } from '../controllers/analysisController';
 import {
+  answerQuestion,
   createQuestion,
   deleteQuestion,
   getQuestions,
@@ -78,6 +79,7 @@ router.patch('/:id/questions', validateBody(updateQuestionSchema), updateQuestio
 router.delete('/:id/questions/:questionId', deleteQuestion);
 router.post('/:id/questions/:questionId/restore', restoreQuestion);
 router.delete('/:id/questions/:questionId/permanent', permanentDeleteQuestion);
+router.post('/:id/questions/:questionId/answer', answerQuestion);
 
 // Scope Checklist Items
 router.get('/:id/scope', getScopeItems);
