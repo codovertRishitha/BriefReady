@@ -183,6 +183,25 @@ describe('Milestone 2 — Two-Tier Workspace Architecture & Security (Integratio
       .send({ response: 'We will use Stripe Checkout.' });
     expect(answer.status).toBe(200);
     expect(answer.body.data.clientResponse).toBe('We will use Stripe Checkout.');
+    expect(answer.body.data.clientRespondedBy?.email).toBe('wsowner@example.com');
+    expect(answer.body.data.clientRespondedAt).toBeTruthy();
+
+    // CLIENT_REVIEWER can edit their own answer while unresolved
+    const editAnswer = await owner.agent
+      .post(`/api/analyses/${analysisId}/questions/${qId}/answer`)
+      .send({ response: 'Updated: Stripe Checkout + Apple Pay.' });
+    expect(editAnswer.status).toBe(200);
+    expect(editAnswer.body.data.clientResponse).toBe('Updated: Stripe Checkout + Apple Pay.');
+
+    // Owner resolves the question -> CLIENT_REVIEWER can no longer edit the answer
+    const resolveRes = await member.agent
+      .patch(`/api/analyses/${analysisId}/questions`)
+      .send({ id: qId, resolved: true });
+    expect(resolveRes.status).toBe(200);
+    const editResolved = await owner.agent
+      .post(`/api/analyses/${analysisId}/questions/${qId}/answer`)
+      .send({ response: 'Should be blocked after resolution.' });
+    expect(editResolved.status).toBe(403);
 
     // CLIENT_REVIEWER CANNOT modify requirements or trigger AI composer
     expect(

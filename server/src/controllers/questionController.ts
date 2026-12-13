@@ -22,10 +22,12 @@ export async function getQuestions(
   try {
     const analysisId = String(req.params.id);
     await resolveAnalysisAccess(analysisId, req.user!.id);
-    const questions = await ClarificationQuestion.find({ analysisId, deletedAt: null }).sort({
-      order: 1,
-      createdAt: 1,
-    });
+    const questions = await ClarificationQuestion.find({ analysisId, deletedAt: null })
+      .populate('clientRespondedBy', 'name email')
+      .sort({
+        order: 1,
+        createdAt: 1,
+      });
     res.json({
       success: true,
       data: questions.map((q) => q.toJSON()),
@@ -256,6 +258,7 @@ export async function answerQuestion(
     question.clientRespondedBy = new mongoose.Types.ObjectId(req.user!.id);
     question.clientRespondedAt = new Date();
     await question.save();
+    await question.populate('clientRespondedBy', 'name email');
 
     await Analysis.updateOne({ _id: analysisId }, { $set: { updatedAt: new Date() } });
 

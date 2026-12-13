@@ -1246,3 +1246,15 @@ flowchart LR
 - Production Atlas indexes and legacy role migration have not been executed yet (manual deployment steps above).
 - Client-side `CLARIFICATION` question answer input UI on `ClarificationScopePage.tsx` can be wired to the new `POST /api/analyses/:id/questions/:questionId/answer` endpoint in a follow-up UI pass.
 - No email sending is configured (invitations produce copyable secure links, consistent with Round 3 decisions).
+
+### 38.7 Milestone 2 Final Closure — CLIENT_REVIEWER Clarification Answer UI
+- **Backend metadata polish (no schema change):**
+  - `server/src/controllers/analysisController.ts` (`getAnalysis`) and `server/src/controllers/questionController.ts` (`getQuestions`, `answerQuestion`) now populate `clientRespondedBy` (`name email`) so authorized members immediately see responder identity and timestamp.
+- **Frontend UI (`client/src/pages/ClarificationScopePage.tsx`, `client/src/types/index.ts`):**
+  - Added inline **Client Response** display and editor inside each clarification question card backed by `POST /api/analyses/:id/questions/:questionId/answer`.
+  - `CLIENT_REVIEWER` can submit and edit their own answer only while `!q.resolved`; resolved questions show a locked state notice explaining edits are disabled.
+  - `VIEWER` remains strictly read-only (no Submit/Edit Answer, no question/priority/resolve/delete/composer controls).
+  - Question editing, resolution, deletion, priority, and composer controls are gated behind `canEditRequirements` / `canTriggerAi` (backend remains authoritative).
+- **Focused verification:**
+  - Server: `npm.cmd run typecheck` **PASS**, `tests/integration/workspacesOverhaul.integration.test.ts` **PASS** (2/2, covering answer submit, edit while unresolved, populated `clientRespondedBy.email` & `clientRespondedAt`, `403` after resolution, and `403` for `VIEWER`).
+  - Client: `npm.cmd run typecheck` **PASS**, `npm.cmd run build` **PASS**, `src/__tests__/ClarificationAnswers.test.tsx` **PASS** (2/2).

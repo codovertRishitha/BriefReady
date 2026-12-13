@@ -141,7 +141,10 @@ export interface ClarificationQuestion {
   priority: PriorityLevel;
   resolved?: boolean;
   clientResponse?: string;
-  clientRespondedBy?: string | null;
+  clientRespondedBy?:
+    | string
+    | { id?: string; _id?: string; name?: string; email?: string }
+    | null;
   clientRespondedAt?: string | null;
   deletedAt?: string | null;
   order: number;

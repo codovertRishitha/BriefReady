@@ -339,10 +339,12 @@ export async function getAnalysis(
     const analysis = access.analysis;
 
     const [questions, deletedQuestions, scopeItems, shareLinks] = await Promise.all([
-      ClarificationQuestion.find({ analysisId: analysis._id, deletedAt: null }).sort({
-        order: 1,
-        createdAt: 1,
-      }),
+      ClarificationQuestion.find({ analysisId: analysis._id, deletedAt: null })
+        .populate('clientRespondedBy', 'name email')
+        .sort({
+          order: 1,
+          createdAt: 1,
+        }),
       ClarificationQuestion.find({
         analysisId: analysis._id,
         deletedAt: { $ne: null },

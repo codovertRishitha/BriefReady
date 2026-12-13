@@ -7,7 +7,9 @@ import {
   Download,
   HelpCircle,
   ListChecks,
+  Lock,
   Mail,
+  MessageSquare,
   Pencil,
   Plus,
   RotateCcw,
@@ -23,6 +25,7 @@ import { ShareModal } from '../components/common/ShareModal';
 import { WorkspacePanel } from '../components/common/WorkspacePanel';
 import { AppShell } from '../components/layout/AppShell';
 import { Badge, Button, Card, Modal, Spinner } from '../components/ui/Primitives';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
 import {
@@ -37,6 +40,7 @@ import {
 export function ClarificationScopePage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { toast } = useToast();
 
   const [bundle, setBundle] = useState<AnalysisBundle | null>(null);
@@ -47,6 +51,9 @@ export function ClarificationScopePage() {
   // Question editing / adding
   const [editingQId, setEditingQId] = useState<string | null>(null);
   const [qDraft, setQDraft] = useState('');
+  const [answeringQId, setAnsweringQId] = useState<string | null>(null);
+  const [answerDraft, setAnswerDraft] = useState('');
+  const [savingAnswer, setSavingAnswer] = useState(false);
   const [addQOpen, setAddQOpen] = useState(false);
   const [newQ, setNewQ] = useState({
     question: '',
@@ -176,6 +183,10 @@ export function ClarificationScopePage() {
   }
 
   const { analysis, questions, deletedQuestions = [], scopeItems } = bundle;
+  const accessRole = bundle.access?.role ?? 'PROJECT_OWNER';
+  const canEditQuestions = bundle.access ? bundle.access.permissions.canEditRequirements : true;
+  const canTriggerAi = bundle.access ? bundle.access.permissions.canTriggerAi : true;
+  const canAnswerQuestions = bundle.access ? bundle.access.permissions.canAnswerQuestions : true;
   const coreScope = scopeItems.filter((s) => !s.isOptionalRecommendation);
   const optionalScope = scopeItems.filter((s) => s.isOptionalRecommendation);
 
@@ -394,6 +405,50 @@ export function ClarificationScopePage() {
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to add question', 'error');
     }
+  };
+
+  const handleSaveAnswer = async (q: ClarificationQuestion) => {
+    const trimmed = answerDraft.trim();
+    if (!trimmed) {
+      toast('Please enter an answer before saving.', 'error');
+      return;
+    }
+    setSavingAnswer(true);
+    try {
+      const updated = await api.post<ClarificationQuestion>(
+        `/analyses/${analysis.id}/questions/${q.id}/answer`,
+        { response: trimmed }
+      );
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              questions: prev.questions.map((item) => (item.id === q.id ? updated : item)),
+            }
+          : prev
+      );
+      setAnsweringQId(null);
+      setAnswerDraft('');
+      toast(q.clientResponse ? 'Answer updated' : 'Answer submitted');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed to submit answer', 'error');
+    } finally {
+      setSavingAnswer(false);
+    }
+  };
+
+  const getResponderMeta = (q: ClarificationQuestion) => {
+    const ref = q.clientRespondedBy;
+    if (ref && typeof ref === 'object') {
+      return {
+        id: ref.id || ref._id || '',
+        label: ref.name || ref.email || 'Project Member',
+      };
+    }
+    return {
+      id: typeof ref === 'string' ? ref : '',
+      label: typeof ref === 'string' && ref === user?.id ? user?.name || 'You' : 'Reviewer',
+    };
   };
 
   const handleDeleteQuestion = async (questionId: string) => {
@@ -669,14 +724,18 @@ export function ClarificationScopePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => setComposerOpen(true)}>
-              <Mail className="h-3.5 w-3.5" />
-              Compose Message
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => setAddQOpen(true)}>
-              <Plus className="h-3.5 w-3.5" />
-              Add Question
-            </Button>
+            {canTriggerAi && (
+              <Button size="sm" onClick={() => setComposerOpen(true)}>
+                <Mail className="h-3.5 w-3.5" />
+                Compose Message
+              </Button>
+            )}
+            {canEditQuestions && (
+              <Button variant="secondary" size="sm" onClick={() => setAddQOpen(true)}>
+                <Plus className="h-3.5 w-3.5" />
+                Add Question
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="sm"
@@ -760,6 +819,12 @@ export function ClarificationScopePage() {
           <div className="space-y-3">
           {questions.map((q, idx) => {
             const isEditing = editingQId === q.id;
+            const isAnswering = answeringQId === q.id;
+            const responder = getResponderMeta(q);
+            const canEditThisAnswer =
+              canAnswerQuestions &&
+              !q.resolved &&
+              (accessRole !== 'CLIENT_REVIEWER' || !responder.id || responder.id === user?.id);
             return (
               <Card key={q.id} className="p-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -769,30 +834,43 @@ export function ClarificationScopePage() {
                         Q{idx + 1}
                       </span>
                       <Badge variant="neutral">{q.category}</Badge>
-                      <select
-                        value={q.priority}
-                        onChange={(e) =>
-                          void handleChangeQuestionPriority(q, e.target.value as PriorityLevel)
-                        }
-                        aria-label="Question priority"
-                        className="rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-ink focus:border-brand-500 focus:outline-none"
-                      >
-                        <option value="HIGH">HIGH Priority</option>
-                        <option value="MEDIUM">MEDIUM Priority</option>
-                        <option value="LOW">LOW Priority</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleQuestionResolved(q)}
-                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                          q.resolved
-                            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                            : 'border-line bg-surface text-ink-secondary hover:text-ink'
-                        }`}
-                      >
-                        <Check className="h-3 w-3" />
-                        {q.resolved ? 'Resolved' : 'Mark Resolved'}
-                      </button>
+                      {canEditQuestions ? (
+                        <select
+                          value={q.priority}
+                          onChange={(e) =>
+                            void handleChangeQuestionPriority(q, e.target.value as PriorityLevel)
+                          }
+                          aria-label="Question priority"
+                          className="rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-ink focus:border-brand-500 focus:outline-none"
+                        >
+                          <option value="HIGH">HIGH Priority</option>
+                          <option value="MEDIUM">MEDIUM Priority</option>
+                          <option value="LOW">LOW Priority</option>
+                        </select>
+                      ) : (
+                        <Badge variant="neutral">{q.priority} Priority</Badge>
+                      )}
+                      {canEditQuestions ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleQuestionResolved(q)}
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                            q.resolved
+                              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                              : 'border-line bg-surface text-ink-secondary hover:text-ink'
+                          }`}
+                        >
+                          <Check className="h-3 w-3" />
+                          {q.resolved ? 'Resolved' : 'Mark Resolved'}
+                        </button>
+                      ) : q.resolved ? (
+                        <Badge variant="green">
+                          <Lock className="mr-1 inline h-3 w-3" />
+                          Resolved
+                        </Badge>
+                      ) : (
+                        <Badge variant="amber">Open</Badge>
+                      )}
                       {q.relatedRequirement && (
                         <span className="text-[11px] text-ink-muted">
                           Related: <span className="text-ink-secondary">{q.relatedRequirement}</span>
@@ -832,6 +910,86 @@ export function ClarificationScopePage() {
                         )}
                       </>
                     )}
+
+                    {/* Client / Reviewer Answer Display & Editor */}
+                    {(q.clientResponse || isAnswering || canEditThisAnswer || q.resolved) && (
+                      <div className="mt-3 rounded-lg border border-line bg-surface-subtle/60 p-3 text-xs space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-medium text-ink">
+                            <MessageSquare className="h-3.5 w-3.5 text-brand-500" />
+                            Client Response
+                          </span>
+                          {q.clientRespondedAt && q.clientResponse && (
+                            <span className="text-[11px] text-ink-muted">
+                              {responder.label} · {new Date(q.clientRespondedAt).toLocaleString()}
+                            </span>
+                          )}
+                        </div>
+
+                        {isAnswering ? (
+                          <div className="space-y-2">
+                            <textarea
+                              rows={3}
+                              maxLength={3000}
+                              aria-label="Clarification answer"
+                              value={answerDraft}
+                              onChange={(e) => setAnswerDraft(e.target.value)}
+                              placeholder="Write your clarification answer for the team…"
+                              className="w-full rounded-lg border border-brand-500 bg-surface p-2.5 text-xs text-ink focus:outline-none"
+                            />
+                            <div className="flex items-center gap-2">
+                              <Button
+                                size="sm"
+                                loading={savingAnswer}
+                                disabled={!answerDraft.trim()}
+                                onClick={() => void handleSaveAnswer(q)}
+                              >
+                                {q.clientResponse ? 'Update Answer' : 'Submit Answer'}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  setAnsweringQId(null);
+                                  setAnswerDraft('');
+                                }}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        ) : q.clientResponse ? (
+                          <p className="whitespace-pre-wrap text-ink-secondary">{q.clientResponse}</p>
+                        ) : q.resolved ? (
+                          <p className="inline-flex items-center gap-1.5 text-ink-muted">
+                            <Lock className="h-3 w-3" />
+                            This question has been resolved and can no longer be answered or edited.
+                          </p>
+                        ) : null}
+
+                        {!isAnswering && q.resolved && q.clientResponse && (
+                          <p className="inline-flex items-center gap-1.5 text-[11px] text-ink-muted">
+                            <Lock className="h-3 w-3" />
+                            Resolved — responses are locked and can no longer be edited.
+                          </p>
+                        )}
+
+                        {!isAnswering && canEditThisAnswer && (
+                          <div className="pt-0.5">
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setAnsweringQId(q.id);
+                                setAnswerDraft(q.clientResponse || '');
+                              }}
+                            >
+                              {q.clientResponse ? 'Edit Answer' : 'Submit Answer'}
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {!isEditing && (
@@ -850,25 +1008,29 @@ export function ClarificationScopePage() {
                           <Copy className="h-3.5 w-3.5" />
                         )}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingQId(q.id);
-                          setQDraft(q.question);
-                        }}
-                        className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-subtle hover:text-ink"
-                        title="Edit question"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteQuestion(q.id)}
-                        className="rounded-lg p-1.5 text-ink-muted hover:bg-rose-500/10 hover:text-rose-600"
-                        title="Delete question"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {canEditQuestions && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingQId(q.id);
+                              setQDraft(q.question);
+                            }}
+                            className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-subtle hover:text-ink"
+                            title="Edit question"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteQuestion(q.id)}
+                            className="rounded-lg p-1.5 text-ink-muted hover:bg-rose-500/10 hover:text-rose-600"
+                            title="Delete question"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
