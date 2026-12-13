@@ -91,7 +91,7 @@ export interface Analysis {
   summaryNotes?: string;
   finalBrief?: string;
   aiProvider?: 'asi1' | 'gemini' | 'mock';
-  inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT';
+  inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT' | 'IMAGE';
   inputFileName?: string;
   briefSourceVersion?: number;
   briefSyncedVersion?: number;

@@ -3,7 +3,7 @@ services:
     name: briefready-api
     runtime: node
     rootDir: server
-    buildCommand: npm install && npm run build
+    buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
@@ -16,9 +16,19 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_EXPIRES_IN
-        value: never
+        value: 7d
+      - key: TRUST_PROXY_HOPS
+        value: 1
       - key: CLIENT_URL
         sync: false
+      - key: CLIENT_URL_PATTERN
+        sync: false
+      - key: AI_PROVIDER
+        value: asi1
+      - key: ASI_ONE_API_KEY
+        sync: false
+      - key: ASI_ONE_MODEL
+        value: asi1-mini
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL

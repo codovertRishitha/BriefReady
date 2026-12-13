@@ -3,8 +3,10 @@ import mongoose from 'mongoose';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { Analysis } from '../models/Analysis';
 import { ClarificationQuestion } from '../models/ClarificationQuestion';
+import { ProjectMember } from '../models/ProjectMember';
 import { ScopeItem } from '../models/ScopeItem';
 import { ShareLink } from '../models/ShareLink';
+import { resolveAnalysisAccess } from '../services/collaborationAuthService';
 import {
   analyzeDependencies,
   analyzeRequirements,
@@ -228,16 +230,31 @@ export async function listAnalyses(
     const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
     const sortParam = typeof req.query.sort === 'string' ? req.query.sort : 'updated';
 
-    const filter: Record<string, unknown> = { userId: req.user!.id };
+    const memberships = await ProjectMember.find({ userId: req.user!.id })
+      .select('analysisId role')
+      .lean();
+    const memberRoleMap = new Map(memberships.map((m) => [String(m.analysisId), m.role]));
+    const memberAnalysisIds = memberships.map((m) => m.analysisId);
+
+    const accessClauses: Record<string, unknown>[] = [{ userId: req.user!.id }];
+    if (memberAnalysisIds.length > 0) {
+      accessClauses.push({ _id: { $in: memberAnalysisIds } });
+    }
+
+    const andClauses: Record<string, unknown>[] = [{ $or: accessClauses }];
     if (status && ['DRAFT', 'IN_REVIEW', 'READY'].includes(status)) {
-      filter.status = status;
+      andClauses.push({ status });
     }
     if (search) {
-      filter.$or = [
-        { projectTitle: { $regex: search, $options: 'i' } },
-        { originalRequest: { $regex: search, $options: 'i' } },
-      ];
+      andClauses.push({
+        $or: [
+          { projectTitle: { $regex: search, $options: 'i' } },
+          { originalRequest: { $regex: search, $options: 'i' } },
+        ],
+      });
     }
+    const filter: Record<string, unknown> =
+      andClauses.length === 1 ? andClauses[0] : { $and: andClauses };
 
     const sortQuery: Record<string, 1 | -1> =
       sortParam === 'oldest'
@@ -283,6 +300,7 @@ export async function listAnalyses(
             ? `${a.originalRequest.slice(0, 160)}...`
             : a.originalRequest,
         status: a.status,
+        memberRole: String(a.userId) === req.user!.id ? 'OWNER' : memberRoleMap.get(id) ?? 'CLIENT',
         counts: {
           confirmed: Array.isArray(a.confirmedRequirements) ? a.confirmedRequirements.length : 0,
           unclear: Array.isArray(a.unclearRequirements) ? a.unclearRequirements.length : 0,
@@ -311,7 +329,8 @@ export async function getAnalysis(
   next: NextFunction
 ): Promise<void> {
   try {
-    const analysis = await getOwnedAnalysisOrThrow(String(req.params.id), req.user!.id);
+    const access = await resolveAnalysisAccess(String(req.params.id), req.user!.id);
+    const analysis = access.analysis;
 
     const [questions, deletedQuestions, scopeItems, shareLinks] = await Promise.all([
       ClarificationQuestion.find({ analysisId: analysis._id, deletedAt: null }).sort({
@@ -323,7 +342,9 @@ export async function getAnalysis(
         deletedAt: { $ne: null },
       }).sort({ deletedAt: -1 }),
       ScopeItem.find({ analysisId: analysis._id }).sort({ order: 1, createdAt: 1 }),
-      ShareLink.find({ analysisId: analysis._id }).sort({ createdAt: -1 }),
+      access.isOwner
+        ? ShareLink.find({ analysisId: analysis._id }).sort({ createdAt: -1 })
+        : Promise.resolve([]),
     ]);
 
     res.json({

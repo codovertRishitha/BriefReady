@@ -25,7 +25,7 @@ export interface IAnalysis extends Document {
   summaryNotes?: string;
   finalBrief?: string;
   aiProvider?: 'asi1' | 'gemini' | 'mock';
-  inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT';
+  inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT' | 'IMAGE';
   inputFileName?: string;
   briefSourceVersion?: number;
   briefSyncedVersion?: number;
@@ -100,7 +100,7 @@ const analysisSchema = new Schema<IAnalysis>(
     },
     inputSourceType: {
       type: String,
-      enum: ['TEXT', 'PDF', 'DOCX', 'TXT'],
+      enum: ['TEXT', 'PDF', 'DOCX', 'TXT', 'IMAGE'],
       default: 'TEXT',
     },
     inputFileName: {

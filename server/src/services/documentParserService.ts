@@ -1,5 +1,6 @@
 import path from 'path';
 import mammoth from 'mammoth';
+import { createWorker } from 'tesseract.js';
 // Import lib entry directly to avoid pdf-parse@1.1.1's index.js self-test bug (ENOENT 05-versions-space.pdf)
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const pdfParse = require('pdf-parse/lib/pdf-parse.js') as (
@@ -8,7 +9,7 @@ const pdfParse = require('pdf-parse/lib/pdf-parse.js') as (
 ) => Promise<{ text?: string; numpages?: number }>;
 import { AppError } from '../utils/errors';
 
-export type SupportedDocumentFormat = 'PDF' | 'DOCX' | 'TXT';
+export type SupportedDocumentFormat = 'PDF' | 'DOCX' | 'TXT' | 'IMAGE';
 
 export interface ExtractedDocument {
   text: string;
@@ -22,6 +23,9 @@ export const MAX_UPLOAD_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_DOCX_ENTRIES = 250;
 export const MAX_DOCX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024; // 20 MB
 export const MAX_DOCX_COMPRESSION_RATIO = 100;
+export const MAX_IMAGE_WIDTH = 4096;
+export const MAX_IMAGE_HEIGHT = 4096;
+export const MAX_IMAGE_PIXELS = 16_000_000; // 16 MP
 export const MIN_EXTRACTED_TEXT_LENGTH = 10;
 export const MAX_EXTRACTED_TEXT_LENGTH = 15_000;
 export const EXTRACTION_TIMEOUT_MS = 15_000;
@@ -30,6 +34,10 @@ const ALLOWED_EXTENSIONS = new Map<string, SupportedDocumentFormat>([
   ['.pdf', 'PDF'],
   ['.docx', 'DOCX'],
   ['.txt', 'TXT'],
+  ['.png', 'IMAGE'],
+  ['.jpg', 'IMAGE'],
+  ['.jpeg', 'IMAGE'],
+  ['.webp', 'IMAGE'],
 ]);
 
 const ALLOWED_MIMES: Record<SupportedDocumentFormat, Set<string>> = {
@@ -40,6 +48,7 @@ const ALLOWED_MIMES: Record<SupportedDocumentFormat, Set<string>> = {
     'application/octet-stream',
   ]),
   TXT: new Set(['text/plain', 'application/octet-stream']),
+  IMAGE: new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'application/octet-stream']),
 };
 
 export function sanitizeFileName(rawName: string): string {
@@ -59,7 +68,7 @@ export function detectDocumentFormat(
   const format = ALLOWED_EXTENSIONS.get(ext);
   if (!format) {
     throw new AppError(
-      'Unsupported file format. Only PDF, DOCX, and TXT documents are supported.',
+      'Unsupported file format. Only PDF, DOCX, TXT, PNG, JPEG, and WEBP files are supported.',
       400,
       'UNSUPPORTED_FILE_TYPE'
     );
@@ -105,9 +114,172 @@ export function detectDocumentFormat(
         'INVALID_TEXT_FILE'
       );
     }
+  } else if (format === 'IMAGE') {
+    inspectImageHeaderAndLimits(buffer, ext);
   }
 
   return format;
+}
+
+export function detectImageSubtype(buffer: Buffer): 'PNG' | 'JPEG' | 'WEBP' | null {
+  if (
+    buffer.length >= 24 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return 'PNG';
+  }
+  if (buffer.length >= 4 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'JPEG';
+  }
+  if (
+    buffer.length >= 16 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'WEBP';
+  }
+  return null;
+}
+
+export function inspectImageHeaderAndLimits(
+  buffer: Buffer,
+  ext?: string
+): { subtype: 'PNG' | 'JPEG' | 'WEBP'; width: number; height: number } {
+  const subtype = detectImageSubtype(buffer);
+  if (!subtype) {
+    throw new AppError(
+      'Invalid image file signature. Only valid PNG, JPEG, and WEBP images are supported.',
+      400,
+      'INVALID_FILE_SIGNATURE'
+    );
+  }
+
+  if (ext) {
+    const normalizedExt = ext.toLowerCase();
+    const matchesExt =
+      (subtype === 'PNG' && normalizedExt === '.png') ||
+      (subtype === 'JPEG' && (normalizedExt === '.jpg' || normalizedExt === '.jpeg')) ||
+      (subtype === 'WEBP' && normalizedExt === '.webp');
+    if (!matchesExt) {
+      throw new AppError(
+        `Image content (${subtype}) does not match file extension (${normalizedExt}).`,
+        400,
+        'INVALID_FILE_SIGNATURE'
+      );
+    }
+  }
+
+  let width = 0;
+  let height = 0;
+
+  if (subtype === 'PNG') {
+    const chunkType = buffer.subarray(12, 16).toString('ascii');
+    if (chunkType !== 'IHDR' || buffer.length < 24) {
+      throw new AppError('Corrupted PNG header.', 422, 'INVALID_IMAGE');
+    }
+    width = buffer.readUInt32BE(16);
+    height = buffer.readUInt32BE(20);
+  } else if (subtype === 'JPEG') {
+    let offset = 2;
+    while (offset + 9 < buffer.length) {
+      if (buffer[offset] !== 0xff) {
+        offset += 1;
+        continue;
+      }
+      const marker = buffer[offset + 1];
+      if (marker === 0xd8 || marker === 0xd9) {
+        offset += 2;
+        continue;
+      }
+      const segLength = buffer.readUInt16BE(offset + 2);
+      if (segLength < 2) break;
+      if (marker >= 0xc0 && marker <= 0xc3) {
+        height = buffer.readUInt16BE(offset + 5);
+        width = buffer.readUInt16BE(offset + 7);
+        break;
+      }
+      offset += 2 + segLength;
+    }
+  } else if (subtype === 'WEBP') {
+    const chunkType = buffer.subarray(12, 16).toString('ascii');
+    if (chunkType === 'VP8X' && buffer.length >= 30) {
+      width = 1 + buffer.readUIntLE(24, 3);
+      height = 1 + buffer.readUIntLE(27, 3);
+    } else if (chunkType === 'VP8L' && buffer.length >= 25) {
+      const b0 = buffer[21];
+      const b1 = buffer[22];
+      const b2 = buffer[23];
+      const b3 = buffer[24];
+      width = 1 + (((b1 & 0x3f) << 8) | b0);
+      height = 1 + (((b3 & 0x0f) << 10) | (b2 << 2) | ((b1 & 0xc0) >> 6));
+    } else if (chunkType === 'VP8 ' && buffer.length >= 30) {
+      width = buffer.readUInt16LE(26) & 0x3fff;
+      height = buffer.readUInt16LE(28) & 0x3fff;
+    }
+  }
+
+  if (width < 1 || height < 1) {
+    throw new AppError(
+      `Could not determine valid dimensions for ${subtype} image.`,
+      422,
+      'INVALID_IMAGE'
+    );
+  }
+
+  if (
+    width > MAX_IMAGE_WIDTH ||
+    height > MAX_IMAGE_HEIGHT ||
+    width * height > MAX_IMAGE_PIXELS
+  ) {
+    throw new AppError(
+      `Image dimensions (${width}x${height}) exceed safety limits (max ${MAX_IMAGE_WIDTH}x${MAX_IMAGE_HEIGHT}, ${Math.round(MAX_IMAGE_PIXELS / 1_000_000)} MP).`,
+      422,
+      'IMAGE_DIMENSIONS_EXCEEDED'
+    );
+  }
+
+  return { subtype, width, height };
+}
+
+async function extractImageText(buffer: Buffer): Promise<string> {
+  const langPath = path.resolve(
+    __dirname,
+    '../../node_modules/@tesseract.js-data/eng/4.0.0'
+  );
+  const worker = await createWorker('eng', 1, {
+    langPath,
+    gzip: true,
+    cacheMethod: 'none',
+    logger: () => {},
+  });
+  try {
+    const result = await worker.recognize(buffer);
+    const text = normalizeExtractedText(result?.data?.text || '');
+    if (!text) {
+      throw new AppError(
+        'No readable text could be extracted from this image.',
+        422,
+        'IMAGE_NO_EXTRACTABLE_TEXT'
+      );
+    }
+    return text;
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError(
+      'Could not extract text from the uploaded image. The file may be corrupted or unreadable.',
+      422,
+      'INVALID_IMAGE'
+    );
+  } finally {
+    await worker.terminate();
+  }
 }
 
 function normalizeExtractedText(raw: string): string {
@@ -369,6 +541,12 @@ export async function extractTextFromUploadedDocument(file: {
       extractDocxText(file.buffer),
       EXTRACTION_TIMEOUT_MS,
       'DOCX extraction timed out.'
+    );
+  } else if (format === 'IMAGE') {
+    text = await withTimeout(
+      extractImageText(file.buffer),
+      EXTRACTION_TIMEOUT_MS,
+      'Image OCR extraction timed out.'
     );
   } else {
     text = extractTxtText(file.buffer);

@@ -941,3 +941,39 @@ flowchart LR
 
 ### 34.4 Rollback Note
 - **Prefer provider switch over older code rollback:** Because new analyses may persist `aiProvider: 'asi1'`, switching `AI_PROVIDER=gemini` (with `GEMINI_API_KEY`) on this release commit preserves full read/write compatibility with all documents. Rolling back to pre-Phase-4.2D code (`9fa58fb` or earlier) would reject `'asi1'` in Mongoose enum validation if those records are re-saved.
+
+
+---
+
+## 35. Final Production Readiness Fixes (P0–P2)
+
+**Completed Date:** December 13, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### 35.1 P0 — Invited Collaborator Project Access
+- Updated `getAnalysis` in `server/src/controllers/analysisController.ts` to authorize via `resolveAnalysisAccess()` instead of `getOwnedAnalysisOrThrow()`. Active `OWNER`, `CLIENT`, and `TEAM_MEMBER` participants can now read invited projects; `shareLinks` are returned **only** to `OWNER`.
+- Updated `listAnalyses` in `server/src/controllers/analysisController.ts` to return owned analyses **and** active `ProjectMember` analyses without duplicates, adding `memberRole` (`OWNER | CLIENT | TEAM_MEMBER`) while preserving status/search filters.
+- Verified end-to-end with expanded two-account integration assertions in `server/tests/integration/workspaceAndDemo.integration.test.ts` (invite → accept → `GET /api/analyses/:id` → `GET /api/analyses` list → `shareLinks` hidden → owner-only `PATCH`/`DELETE` blocked → outsider `403` → removal revokes `GET /api/analyses/:id`).
+
+### 35.2 P1 — Render Blueprint (`render.yaml`)
+- Updated `render.yaml` to use `npm ci && npm run build`, `JWT_EXPIRES_IN: 7d`, `TRUST_PROXY_HOPS: 1`, `CLIENT_URL` / `CLIENT_URL_PATTERN` (`sync: false`), `AI_PROVIDER: asi1`, `ASI_ONE_API_KEY` (`sync: false`), `ASI_ONE_MODEL: asi1-mini`, and optional `GEMINI_API_KEY` / `GEMINI_MODEL`.
+
+### 35.3 P2 — Standalone Image Input (Offline OCR)
+- Added `tesseract.js` + `@tesseract.js-data/eng` (100% offline local traineddata, zero external OCR calls, zero new `npm audit` advisories — total remains `14`).
+- Extended `server/src/services/documentParserService.ts` for `.png`, `.jpg`, `.jpeg`, and `.webp`: magic-byte checks, extension-to-subtype match, pure-Node header dimension/pixel-count guards (`4096×4096`, `16 MP`), `5 MB` upload cap, `15s` timeout, worker termination in `finally`, and explicit rejection of blank/unreadable images (`422 IMAGE_NO_EXTRACTABLE_TEXT`).
+- Updated `Analysis.ts` (`inputSourceType` enum adds `'IMAGE'`) and `client/src/pages/DashboardPage.tsx` (`ALLOWED_EXTENSIONS`, `accept=`, label/error text).
+- **Scanned-PDF status:** Scanned/image-only PDFs remain unsupported and explicitly return `422 PDF_NO_EXTRACTABLE_TEXT`.
+
+### 35.4 MongoDB Atlas Index Deployment Strategy
+- `server/src/config/db.ts` uses Mongoose default `autoIndex: true` (no TTL indexes on project, decision, or invitation records).
+- Declared indexes: `ProjectMember` (`{ analysisId, userId }` unique compound), `ProjectInvitation` (`tokenHash` unique, `expiresAt` ordinary), `ProjectComment` (`analysisId`), `ProjectDecision` (`analysisId`), `User` (`email` unique, `isDemo`), `Analysis` (`userId`).
+- Before/after first deploy on Atlas, confirm the DB user has `createIndex` privilege (or run `Model.syncIndexes()` on the new collections once).
+
+### 35.5 Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests (`--fileParallelism=false --testTimeout=30000`) | **Passed** | 14 files, 68 tests (`imageParser.test.ts`: 4/4, `documentParser.test.ts`: 7/7) |
+| `server` integration tests (`mongo:8.0`, `--testTimeout=30000`) | **Passed** | 6 files, 18 tests |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false --pool=threads`) | **Passed** | 7 files, 17 tests |

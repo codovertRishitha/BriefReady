@@ -49,6 +49,7 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
     // Outsider denied
     const outsiderGet = await outsider.agent.get(`/api/analyses/${analysisId}/workspace`);
     expect(outsiderGet.status).toBe(403);
+    expect((await outsider.agent.get(`/api/analyses/${analysisId}`)).status).toBe(403);
 
     // Owner invites CLIENT and TEAM_MEMBER
     const clientInviteRes = await owner.agent
@@ -81,6 +82,35 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
       .send({ token: memberToken });
     expect(acceptMember.status).toBe(200);
     expect(acceptMember.body.data.role).toBe('TEAM_MEMBER');
+
+    // Client can read the invited project, sees it in list (no duplicates, no owner shareLinks),
+    // and can comment & approve scope, but CANNOT invite members or mutate/delete analysis directly
+    const clientReadAnalysis = await client.agent.get(`/api/analyses/${analysisId}`);
+    expect(clientReadAnalysis.status).toBe(200);
+    expect(clientReadAnalysis.body.data.shareLinks).toEqual([]);
+
+    const clientList = await client.agent.get('/api/analyses');
+    expect(clientList.status).toBe(200);
+    const clientMatched = (clientList.body.data as Array<{ id: string; memberRole?: string }>).filter(
+      (a) => a.id === analysisId
+    );
+    expect(clientMatched).toHaveLength(1);
+    expect(clientMatched[0].memberRole).toBe('CLIENT');
+
+    expect((await client.agent.delete(`/api/analyses/${analysisId}`)).status).toBe(403);
+    expect(
+      (await client.agent.patch(`/api/analyses/${analysisId}`).send({ projectTitle: 'Hijack' }))
+        .status
+    ).toBe(403);
+
+    const memberReadAnalysis = await member.agent.get(`/api/analyses/${analysisId}`);
+    expect(memberReadAnalysis.status).toBe(200);
+    expect(memberReadAnalysis.body.data.shareLinks).toEqual([]);
+
+    const outsiderList = await outsider.agent.get('/api/analyses');
+    expect((outsiderList.body.data as Array<{ id: string }>).some((a) => a.id === analysisId)).toBe(
+      false
+    );
 
     // Client can comment and approve scope, but CANNOT invite members
     const clientComment = await client.agent
@@ -133,6 +163,7 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
 
     const removedAccess = await member.agent.get(`/api/analyses/${analysisId}/workspace`);
     expect(removedAccess.status).toBe(403);
+    expect((await member.agent.get(`/api/analyses/${analysisId}`)).status).toBe(403);
 
     // Revoke invite check
     const newInvite = await owner.agent

@@ -112,7 +112,7 @@ describe('documentParserService', () => {
         size: 100,
         buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
       })
-    ).rejects.toMatchObject({ statusCode: 400, code: 'UNSUPPORTED_FILE_TYPE' });
+    ).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_FILE_SIGNATURE' });
 
     await expect(
       extractTextFromUploadedDocument({
