@@ -2,11 +2,14 @@ export type PriorityLevel = 'HIGH' | 'MEDIUM' | 'LOW';
 export type AnalysisStatus = 'DRAFT' | 'IN_REVIEW' | 'READY';
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ShareScope = 'FULL' | 'ANALYSIS' | 'QUESTIONS' | 'SCOPE';
+export type BriefSyncStatus = 'SYNCED' | 'OUT_OF_DATE' | 'MANUAL_OVERRIDE' | 'FAILED';
 
 export interface User {
   id: string;
   name: string;
   email: string;
+  isDemo?: boolean;
+  demoExpiresAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -58,6 +61,8 @@ export interface AmbiguityItem {
   isExplicitlyStated: false;
 }
 
+export type DependencyCertainty = 'EXPLICIT' | 'INFERRED' | 'CONDITIONAL';
+
 export interface DependencyImpactItem {
   id: string;
   unresolvedDecision: string;
@@ -65,6 +70,10 @@ export interface DependencyImpactItem {
   impactExplanation: string;
   severity: PriorityLevel;
   ruleBasis: string;
+  category?: string;
+  sourceRequirements?: string[];
+  certainty?: DependencyCertainty;
+  relatedDependencies?: string[];
 }
 
 export interface Analysis {
@@ -81,8 +90,26 @@ export interface Analysis {
   dependencyAnalysis: DependencyImpactItem[];
   summaryNotes?: string;
   finalBrief?: string;
+  aiProvider?: 'asi1' | 'gemini' | 'mock';
+  inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT' | 'IMAGE';
+  inputFileName?: string;
+  briefSourceVersion?: number;
+  briefSyncedVersion?: number;
+  briefSourceHash?: string;
+  briefManualOverride?: boolean;
+  briefLastSyncedAt?: string | null;
+  briefSyncStatus?: BriefSyncStatus;
+  briefLastError?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface BriefSyncResult {
+  updated: boolean;
+  reason: 'SYNCED' | 'UNCHANGED' | 'MANUAL_OVERRIDE' | 'STALE_WRITE_IGNORED' | 'FAILED' | 'NOT_FOUND';
+  status: BriefSyncStatus;
+  error?: string;
+  analysis?: Analysis;
 }
 
 export interface AnalysisSummary {

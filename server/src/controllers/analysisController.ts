@@ -3,14 +3,32 @@ import mongoose from 'mongoose';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { Analysis } from '../models/Analysis';
 import { ClarificationQuestion } from '../models/ClarificationQuestion';
+import { ProjectMember } from '../models/ProjectMember';
 import { ScopeItem } from '../models/ScopeItem';
 import { ShareLink } from '../models/ShareLink';
+import { resolveAnalysisAccess } from '../services/collaborationAuthService';
 import {
   analyzeDependencies,
   analyzeRequirements,
   generateQuestionsAndScope,
+  verifyEvidenceQuote,
 } from '../services/ai';
-import { ConflictError, ForbiddenError, NotFoundError } from '../utils/errors';
+import { getActiveAiProvider } from '../services/ai/geminiClient';
+import {
+  ConfirmedRequirement,
+  MissingInformationItem,
+  PriorityLevel,
+  UnclearRequirement,
+} from '../services/ai/types';
+import {
+  computeBriefSourceHash,
+  trySyncBriefAfterMutation,
+} from '../services/briefSyncService';
+import {
+  extractTextFromUploadedDocument,
+  SupportedDocumentFormat,
+} from '../services/documentParserService';
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../utils/errors';
 
 const inFlightAnalyses = new Set<string>();
 
@@ -26,6 +44,96 @@ async function getOwnedAnalysisOrThrow(analysisId: string, userId: string) {
     throw new ForbiddenError('You do not have access to this analysis');
   }
   return analysis;
+}
+
+async function runAndPersistAnalysis(params: {
+  userId: string;
+  projectTitle?: string;
+  originalRequest: string;
+  inputSourceType: 'TEXT' | SupportedDocumentFormat;
+  inputFileName?: string;
+}) {
+  const { userId, projectTitle, originalRequest, inputSourceType, inputFileName = '' } = params;
+  const t0 = Date.now();
+  console.log('[createAnalysis] 1. Request received', {
+    userId,
+    requestLength: originalRequest.length,
+    hasCustomTitle: Boolean(projectTitle),
+    inputSourceType,
+  });
+
+  console.log('[createAnalysis] 2. Calling analyzeRequirements...');
+  const requirementResult = await analyzeRequirements(originalRequest, projectTitle);
+  console.log(`[createAnalysis] 3. analyzeRequirements completed in ${Date.now() - t0}ms`);
+
+  const tDep = Date.now();
+  const dependencyAnalysis = await analyzeDependencies(originalRequest, requirementResult);
+  console.log(`[createAnalysis] 4. analyzeDependencies completed in ${Date.now() - tDep}ms`);
+
+  const tQ = Date.now();
+  console.log('[createAnalysis] 5. Calling generateQuestionsAndScope...');
+  const {
+    questions: generatedQuestions,
+    scopeItems: generatedScope,
+    finalBrief,
+  } = await generateQuestionsAndScope(originalRequest, requirementResult, dependencyAnalysis);
+  console.log(`[createAnalysis] 6. generateQuestionsAndScope completed in ${Date.now() - tQ}ms`);
+
+  const tDb = Date.now();
+  console.log('[createAnalysis] 7. Saving to MongoDB...');
+  const analysis = await Analysis.create({
+    userId,
+    projectTitle: requirementResult.projectTitle,
+    originalRequest,
+    status: 'DRAFT',
+    confirmedRequirements: requirementResult.confirmedRequirements,
+    unclearRequirements: requirementResult.unclearRequirements,
+    missingInformation: requirementResult.missingInformation,
+    ambiguityAnalysis: requirementResult.ambiguityAnalysis,
+    assumptionAnalysis: requirementResult.assumptionAnalysis,
+    dependencyAnalysis,
+    finalBrief,
+    aiProvider: getActiveAiProvider(),
+    inputSourceType,
+    inputFileName,
+  });
+
+  const questions = await ClarificationQuestion.insertMany(
+    generatedQuestions.map((q) => ({
+      ...q,
+      analysisId: analysis._id,
+    }))
+  );
+
+  const scopeItems = await ScopeItem.insertMany(
+    generatedScope.map((s) => ({
+      ...s,
+      analysisId: analysis._id,
+    }))
+  );
+
+  const initialHash = computeBriefSourceHash({
+    analysis,
+    questions,
+    scopeItems,
+  });
+  analysis.briefSourceVersion = 1;
+  analysis.briefSyncedVersion = 1;
+  analysis.briefSourceHash = initialHash;
+  analysis.briefManualOverride = false;
+  analysis.briefLastSyncedAt = new Date();
+  analysis.briefSyncStatus = 'SYNCED';
+  analysis.briefLastError = '';
+  await analysis.save();
+  console.log(
+    `[createAnalysis] 8. MongoDB saves completed in ${Date.now() - tDb}ms (total ${Date.now() - t0}ms)`
+  );
+
+  return {
+    analysis: analysis.toJSON(),
+    questions: questions.map((q) => q.toJSON()),
+    scopeItems: scopeItems.map((s) => s.toJSON()),
+  };
 }
 
 export async function createAnalysis(
@@ -50,70 +158,60 @@ export async function createAnalysis(
       originalRequest: string;
     };
 
-    const t0 = Date.now();
-    console.log('[createAnalysis] 1. Request received', {
-      userId: req.user?.id,
-      requestLength: originalRequest?.length ?? 0,
-      hasCustomTitle: Boolean(projectTitle),
-    });
-
-    console.log('[createAnalysis] 2. Calling analyzeRequirements...');
-    const requirementResult = await analyzeRequirements(originalRequest, projectTitle);
-    console.log(`[createAnalysis] 3. analyzeRequirements completed in ${Date.now() - t0}ms`);
-
-    const tDep = Date.now();
-    const dependencyAnalysis = await analyzeDependencies(originalRequest, requirementResult);
-    console.log(`[createAnalysis] 4. analyzeDependencies completed in ${Date.now() - tDep}ms`);
-
-    const tQ = Date.now();
-    console.log('[createAnalysis] 5. Calling generateQuestionsAndScope...');
-    const {
-      questions: generatedQuestions,
-      scopeItems: generatedScope,
-      finalBrief,
-    } = await generateQuestionsAndScope(originalRequest, requirementResult, dependencyAnalysis);
-    console.log(`[createAnalysis] 6. generateQuestionsAndScope completed in ${Date.now() - tQ}ms`);
-
-    const tDb = Date.now();
-    console.log('[createAnalysis] 7. Saving to MongoDB...');
-    const analysis = await Analysis.create({
-      userId: req.user!.id,
-      projectTitle: requirementResult.projectTitle,
+    const data = await runAndPersistAnalysis({
+      userId,
+      projectTitle,
       originalRequest,
-      status: 'DRAFT',
-      confirmedRequirements: requirementResult.confirmedRequirements,
-      unclearRequirements: requirementResult.unclearRequirements,
-      missingInformation: requirementResult.missingInformation,
-      ambiguityAnalysis: requirementResult.ambiguityAnalysis,
-      assumptionAnalysis: requirementResult.assumptionAnalysis,
-      dependencyAnalysis,
-      finalBrief,
+      inputSourceType: 'TEXT',
     });
-
-    const questions = await ClarificationQuestion.insertMany(
-      generatedQuestions.map((q) => ({
-        ...q,
-        analysisId: analysis._id,
-      }))
-    );
-
-    const scopeItems = await ScopeItem.insertMany(
-      generatedScope.map((s) => ({
-        ...s,
-        analysisId: analysis._id,
-      }))
-    );
-    console.log(
-      `[createAnalysis] 8. MongoDB saves completed in ${Date.now() - tDb}ms (total ${Date.now() - t0}ms)`
-    );
 
     res.status(201).json({
       success: true,
-      data: {
-        analysis: analysis.toJSON(),
-        questions: questions.map((q) => q.toJSON()),
-        scopeItems: scopeItems.map((s) => s.toJSON()),
-      },
+      data,
+    });
+  } catch (err) {
+    next(err);
+  } finally {
+    inFlightAnalyses.delete(userId);
+  }
+}
+
+export async function createAnalysisFromUpload(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  const userId = req.user!.id;
+  if (inFlightAnalyses.has(userId)) {
+    next(
+      new ConflictError(
+        'An analysis is already in progress for your account. Please wait for it to finish.'
+      )
+    );
+    return;
+  }
+  inFlightAnalyses.add(userId);
+
+  try {
+    if (!req.file) {
+      throw new BadRequestError('Please attach a PDF, DOCX, or TXT document.');
+    }
+
+    const extracted = await extractTextFromUploadedDocument(req.file);
+    const rawTitle =
+      typeof req.body?.projectTitle === 'string' ? req.body.projectTitle.trim().slice(0, 200) : '';
+
+    const data = await runAndPersistAnalysis({
+      userId,
+      projectTitle: rawTitle || undefined,
+      originalRequest: extracted.text,
+      inputSourceType: extracted.format,
+      inputFileName: extracted.fileName,
+    });
+
+    res.status(201).json({
+      success: true,
+      data,
     });
   } catch (err) {
     next(err);
@@ -132,16 +230,31 @@ export async function listAnalyses(
     const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
     const sortParam = typeof req.query.sort === 'string' ? req.query.sort : 'updated';
 
-    const filter: Record<string, unknown> = { userId: req.user!.id };
+    const memberships = await ProjectMember.find({ userId: req.user!.id })
+      .select('analysisId role')
+      .lean();
+    const memberRoleMap = new Map(memberships.map((m) => [String(m.analysisId), m.role]));
+    const memberAnalysisIds = memberships.map((m) => m.analysisId);
+
+    const accessClauses: Record<string, unknown>[] = [{ userId: req.user!.id }];
+    if (memberAnalysisIds.length > 0) {
+      accessClauses.push({ _id: { $in: memberAnalysisIds } });
+    }
+
+    const andClauses: Record<string, unknown>[] = [{ $or: accessClauses }];
     if (status && ['DRAFT', 'IN_REVIEW', 'READY'].includes(status)) {
-      filter.status = status;
+      andClauses.push({ status });
     }
     if (search) {
-      filter.$or = [
-        { projectTitle: { $regex: search, $options: 'i' } },
-        { originalRequest: { $regex: search, $options: 'i' } },
-      ];
+      andClauses.push({
+        $or: [
+          { projectTitle: { $regex: search, $options: 'i' } },
+          { originalRequest: { $regex: search, $options: 'i' } },
+        ],
+      });
     }
+    const filter: Record<string, unknown> =
+      andClauses.length === 1 ? andClauses[0] : { $and: andClauses };
 
     const sortQuery: Record<string, 1 | -1> =
       sortParam === 'oldest'
@@ -187,6 +300,7 @@ export async function listAnalyses(
             ? `${a.originalRequest.slice(0, 160)}...`
             : a.originalRequest,
         status: a.status,
+        memberRole: String(a.userId) === req.user!.id ? 'OWNER' : memberRoleMap.get(id) ?? 'CLIENT',
         counts: {
           confirmed: Array.isArray(a.confirmedRequirements) ? a.confirmedRequirements.length : 0,
           unclear: Array.isArray(a.unclearRequirements) ? a.unclearRequirements.length : 0,
@@ -215,7 +329,8 @@ export async function getAnalysis(
   next: NextFunction
 ): Promise<void> {
   try {
-    const analysis = await getOwnedAnalysisOrThrow(String(req.params.id), req.user!.id);
+    const access = await resolveAnalysisAccess(String(req.params.id), req.user!.id);
+    const analysis = access.analysis;
 
     const [questions, deletedQuestions, scopeItems, shareLinks] = await Promise.all([
       ClarificationQuestion.find({ analysisId: analysis._id, deletedAt: null }).sort({
@@ -227,7 +342,9 @@ export async function getAnalysis(
         deletedAt: { $ne: null },
       }).sort({ deletedAt: -1 }),
       ScopeItem.find({ analysisId: analysis._id }).sort({ order: 1, createdAt: 1 }),
-      ShareLink.find({ analysisId: analysis._id }).sort({ createdAt: -1 }),
+      access.isOwner
+        ? ShareLink.find({ analysisId: analysis._id }).sort({ createdAt: -1 })
+        : Promise.resolve([]),
     ]);
 
     res.json({
@@ -267,17 +384,258 @@ export async function updateAnalysis(
       'dependencyAnalysis',
     ] as const;
 
+    const sourceFields = [
+      'projectTitle',
+      'originalRequest',
+      'confirmedRequirements',
+      'unclearRequirements',
+      'missingInformation',
+      'ambiguityAnalysis',
+      'assumptionAnalysis',
+      'dependencyAnalysis',
+    ] as const;
+
+    let sourceChanged = false;
     for (const field of allowedFields) {
       if (req.body[field] !== undefined) {
         (analysis as unknown as Record<string, unknown>)[field] = req.body[field];
+        if ((sourceFields as readonly string[]).includes(field)) {
+          sourceChanged = true;
+        }
+      }
+    }
+
+    if (req.body.finalBrief !== undefined) {
+      const manualOverride =
+        typeof req.body.briefManualOverride === 'boolean'
+          ? req.body.briefManualOverride
+          : true;
+      analysis.briefManualOverride = manualOverride;
+      analysis.briefSyncStatus = manualOverride ? 'MANUAL_OVERRIDE' : 'SYNCED';
+      analysis.briefLastError = '';
+      if (!manualOverride) {
+        analysis.briefLastSyncedAt = new Date();
       }
     }
 
     await analysis.save();
 
+    if (sourceChanged && req.body.finalBrief === undefined) {
+      const syncResult = await trySyncBriefAfterMutation(String(analysis._id));
+      if (syncResult.analysis) {
+        res.json({
+          success: true,
+          data: syncResult.analysis,
+        });
+        return;
+      }
+    }
+
     res.json({
       success: true,
       data: analysis.toJSON(),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+type RequirementClassification = 'CONFIRMED' | 'UNCLEAR' | 'MISSING';
+
+export async function updateRequirement(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const analysis = await getOwnedAnalysisOrThrow(String(req.params.id), req.user!.id);
+    const reqId = String(req.params.reqId).trim();
+    if (!reqId) {
+      throw new NotFoundError('Requirement not found');
+    }
+
+    const {
+      currentClassification,
+      targetClassification,
+      title,
+      description,
+      category,
+      priority,
+    } = req.body as {
+      currentClassification: RequirementClassification;
+      targetClassification?: RequirementClassification;
+      title?: string;
+      description?: string;
+      category?: string;
+      priority?: PriorityLevel;
+    };
+
+    const nextClassification = targetClassification ?? currentClassification;
+
+    const confirmed = Array.isArray(analysis.confirmedRequirements)
+      ? [...analysis.confirmedRequirements]
+      : [];
+    const unclear = Array.isArray(analysis.unclearRequirements)
+      ? [...analysis.unclearRequirements]
+      : [];
+    const missing = Array.isArray(analysis.missingInformation)
+      ? [...analysis.missingInformation]
+      : [];
+
+    let extracted: {
+      id: string;
+      title: string;
+      description: string;
+      quote: string;
+      evidenceVerified?: boolean;
+      category: string;
+      priority: PriorityLevel;
+      unresolvedDetails: string[];
+      potentialAssumptions: string[];
+      potentialImpact: string;
+      raw: Record<string, unknown>;
+    } | null = null;
+
+    if (currentClassification === 'CONFIRMED') {
+      const idx = confirmed.findIndex((item) => item.id === reqId);
+      if (idx === -1) throw new NotFoundError('Requirement not found');
+      const item = confirmed[idx];
+      extracted = {
+        id: item.id,
+        title: title ?? item.title,
+        description: description ?? item.description,
+        quote: item.evidence || '',
+        evidenceVerified: item.evidenceVerified,
+        category: category ?? item.category ?? 'General',
+        priority: priority ?? 'MEDIUM',
+        unresolvedDetails: [],
+        potentialAssumptions: [],
+        potentialImpact: 'May affect architecture or timeline.',
+        raw: item as unknown as Record<string, unknown>,
+      };
+      if (nextClassification === 'CONFIRMED') {
+        confirmed[idx] = {
+          ...item,
+          title: extracted.title,
+          description: extracted.description,
+          category: extracted.category,
+          status: 'CONFIRMED',
+        };
+      } else {
+        confirmed.splice(idx, 1);
+      }
+    } else if (currentClassification === 'UNCLEAR') {
+      const idx = unclear.findIndex((item) => item.id === reqId);
+      if (idx === -1) throw new NotFoundError('Requirement not found');
+      const item = unclear[idx];
+      extracted = {
+        id: item.id,
+        title: title ?? item.title,
+        description: description ?? item.whyUnclear,
+        quote: item.originalWording || '',
+        evidenceVerified: item.evidenceVerified,
+        category: category ?? item.ambiguityCategory ?? 'General Ambiguity',
+        priority: priority ?? 'MEDIUM',
+        unresolvedDetails: Array.isArray(item.unresolvedDetails) ? item.unresolvedDetails : [],
+        potentialAssumptions: Array.isArray(item.potentialAssumptions)
+          ? item.potentialAssumptions
+          : [],
+        potentialImpact: 'Requires clarification before implementation.',
+        raw: item as unknown as Record<string, unknown>,
+      };
+      if (nextClassification === 'UNCLEAR') {
+        unclear[idx] = {
+          ...item,
+          title: extracted.title,
+          whyUnclear: extracted.description,
+          ambiguityCategory: extracted.category,
+        };
+      } else {
+        unclear.splice(idx, 1);
+      }
+    } else {
+      const idx = missing.findIndex((item) => item.id === reqId);
+      if (idx === -1) throw new NotFoundError('Requirement not found');
+      const item = missing[idx];
+      extracted = {
+        id: item.id,
+        title: title ?? item.decision,
+        description: description ?? item.whyItMatters,
+        quote: '',
+        evidenceVerified: undefined,
+        category: category ?? item.relevantContext ?? 'Project Scope',
+        priority: priority ?? item.priority ?? 'MEDIUM',
+        unresolvedDetails: [],
+        potentialAssumptions: [],
+        potentialImpact: item.potentialImpact || 'May affect architecture or timeline.',
+        raw: item as unknown as Record<string, unknown>,
+      };
+      if (nextClassification === 'MISSING') {
+        missing[idx] = {
+          ...item,
+          decision: extracted.title,
+          whyItMatters: extracted.description,
+          relevantContext: extracted.category,
+          priority: extracted.priority,
+        };
+      } else {
+        missing.splice(idx, 1);
+      }
+    }
+
+    if (nextClassification !== currentClassification) {
+      const verified = extracted.quote
+        ? verifyEvidenceQuote(extracted.quote, analysis.originalRequest)
+        : extracted.evidenceVerified;
+
+      if (nextClassification === 'CONFIRMED') {
+        const nextItem: ConfirmedRequirement = {
+          id: extracted.id,
+          title: extracted.title,
+          description: extracted.description,
+          evidence: extracted.quote || 'Reclassified by user',
+          evidenceVerified: extracted.quote ? Boolean(verified) : false,
+          category: extracted.category,
+          status: 'CONFIRMED',
+        };
+        confirmed.push(nextItem);
+      } else if (nextClassification === 'UNCLEAR') {
+        const nextItem: UnclearRequirement = {
+          id: extracted.id,
+          title: extracted.title,
+          originalWording: extracted.quote || 'Reclassified by user',
+          evidenceVerified: extracted.quote ? Boolean(verified) : false,
+          whyUnclear: extracted.description,
+          ambiguityCategory: extracted.category,
+          unresolvedDetails: extracted.unresolvedDetails,
+          potentialAssumptions: extracted.potentialAssumptions,
+        };
+        unclear.push(nextItem);
+      } else {
+        const nextItem: MissingInformationItem = {
+          id: extracted.id,
+          decision: extracted.title,
+          whyItMatters: extracted.description,
+          potentialImpact: extracted.potentialImpact,
+          relevantContext: extracted.category,
+          priority: extracted.priority,
+        };
+        missing.push(nextItem);
+      }
+    }
+
+    analysis.confirmedRequirements = confirmed;
+    analysis.unclearRequirements = unclear;
+    analysis.missingInformation = missing;
+    analysis.markModified('confirmedRequirements');
+    analysis.markModified('unclearRequirements');
+    analysis.markModified('missingInformation');
+    await analysis.save();
+
+    const syncResult = await trySyncBriefAfterMutation(String(analysis._id));
+    res.json({
+      success: true,
+      data: syncResult.analysis ?? analysis.toJSON(),
     });
   } catch (err) {
     next(err);

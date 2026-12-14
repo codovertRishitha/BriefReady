@@ -5,18 +5,17 @@ import { AuthenticatedRequest } from '../middleware/auth';
 import { User } from '../models/User';
 import { UserSettings } from '../models/UserSettings';
 import { ConflictError, UnauthorizedError } from '../utils/errors';
-import { signToken } from '../utils/jwt';
+import { parseJwtExpiryMs, signToken } from '../utils/jwt';
 
 const COOKIE_NAME = 'briefready_token';
 
 function setAuthCookie(res: Response, token: string): void {
-  const exp = env.JWT_EXPIRES_IN?.trim().toLowerCase();
-  const neverExpires = !exp || exp === 'never' || exp === 'none';
+  const expiryMs = parseJwtExpiryMs(env.JWT_EXPIRES_IN);
   res.cookie(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
     secure: env.NODE_ENV === 'production',
-    maxAge: neverExpires ? 10 * 365 * 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000,
+    maxAge: expiryMs ?? 10 * 365 * 24 * 60 * 60 * 1000,
     path: '/',
   });
 }

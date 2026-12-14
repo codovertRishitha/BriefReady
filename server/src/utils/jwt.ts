@@ -6,13 +6,43 @@ export interface JwtPayload {
   email: string;
 }
 
-export function signToken(payload: JwtPayload): string {
-  const exp = env.JWT_EXPIRES_IN?.trim().toLowerCase();
+const DURATION_UNITS_MS: Record<string, number> = {
+  s: 1000,
+  m: 60 * 1000,
+  h: 60 * 60 * 1000,
+  d: 24 * 60 * 60 * 1000,
+};
+
+/**
+ * Parses a JWT_EXPIRES_IN string (e.g. "7d", "12h", "30m", "60s") into milliseconds.
+ * Returns null when configured as "never" or "none".
+ */
+export function parseJwtExpiryMs(expiresIn: string = env.JWT_EXPIRES_IN): number | null {
+  const trimmed = expiresIn.trim().toLowerCase();
+  if (!trimmed || trimmed === 'never' || trimmed === 'none') {
+    return null;
+  }
+
+  const match = /^(\d+)\s*([smhd])?$/.exec(trimmed);
+  if (!match) {
+    return 7 * 24 * 60 * 60 * 1000;
+  }
+
+  const value = Number(match[1]);
+  const unit = match[2] || 's';
+  return value * (DURATION_UNITS_MS[unit] ?? 1000);
+}
+
+export function signToken(
+  payload: JwtPayload,
+  expiresIn: string = env.JWT_EXPIRES_IN
+): string {
+  const exp = expiresIn.trim().toLowerCase();
   if (!exp || exp === 'never' || exp === 'none') {
     return jwt.sign(payload, env.JWT_SECRET);
   }
   const options: SignOptions = {
-    expiresIn: env.JWT_EXPIRES_IN as SignOptions['expiresIn'],
+    expiresIn: expiresIn as SignOptions['expiresIn'],
   };
   return jwt.sign(payload, env.JWT_SECRET, options);
 }

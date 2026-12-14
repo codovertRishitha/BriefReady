@@ -1,192 +1,206 @@
-import { DependencyImpactItem, RequirementAnalysisResult } from './types';
+import { DEPENDENCY_RULES, DependencyRule } from './dependencyRules';
+import {
+  DependencyCertainty,
+  DependencyImpactItem,
+  RequirementAnalysisResult,
+} from './types';
 
-function combineAnalysisText(
+interface Clause {
+  text: string;
+  isNegated: boolean;
+  isConditional: boolean;
+  source: 'REQUEST' | 'CONFIRMED' | 'UNCLEAR' | 'MISSING';
+  sourceTitle?: string;
+  evidenceVerified?: boolean;
+}
+
+const NEGATION_PATTERN =
+  /\b(no|not|without|don't|do not|doesn't|does not|won't|will not|exclude|excluded|skip|omit|never|none needed|not needed|not required)\b/i;
+
+const CONDITIONAL_PATTERN =
+  /\b(maybe|perhaps|optional|optionally|nice to have|future|later|phase 2|eventually|if needed|if possible|might|could add|consider adding|potentially|possibly)\b/i;
+
+function splitClauses(text: string): string[] {
+  return text
+    .split(/[.!?;,\n]+/)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+}
+
+function buildClauses(
   originalRequest: string,
   analysis: RequirementAnalysisResult
-): string {
-  const parts = [
-    originalRequest,
-    ...analysis.confirmedRequirements.map((r) => `${r.title} ${r.description}`),
-    ...analysis.unclearRequirements.map((u) => `${u.title} ${u.whyUnclear}`),
-    ...analysis.missingInformation.map((m) => `${m.decision} ${m.whyItMatters}`),
-  ];
-  return parts.join(' ').toLowerCase();
+): Clause[] {
+  const clauses: Clause[] = [];
+
+  const pushText = (
+    text: string,
+    source: Clause['source'],
+    sourceTitle?: string,
+    evidenceVerified?: boolean
+  ) => {
+    if (!text) return;
+    for (const chunk of splitClauses(text)) {
+      clauses.push({
+        text: chunk,
+        isNegated: NEGATION_PATTERN.test(chunk),
+        isConditional: CONDITIONAL_PATTERN.test(chunk),
+        source,
+        sourceTitle,
+        evidenceVerified,
+      });
+    }
+  };
+
+  pushText(originalRequest, 'REQUEST');
+
+  for (const req of analysis.confirmedRequirements ?? []) {
+    pushText(
+      `${req.title}. ${req.description}`,
+      'CONFIRMED',
+      req.title,
+      req.evidenceVerified
+    );
+  }
+  for (const unc of analysis.unclearRequirements ?? []) {
+    pushText(
+      `${unc.title}. ${unc.whyUnclear}`,
+      'UNCLEAR',
+      unc.title,
+      unc.evidenceVerified
+    );
+  }
+  for (const miss of analysis.missingInformation ?? []) {
+    pushText(`${miss.decision}. ${miss.whyItMatters}`, 'MISSING', miss.decision, false);
+  }
+
+  return clauses;
+}
+
+function evaluateRule(
+  rule: DependencyRule,
+  clauses: Clause[],
+  analysis: RequirementAnalysisResult
+): DependencyImpactItem | null {
+  const matchingClauses = clauses.filter((clause) => rule.pattern.test(clause.text));
+
+  const missingDecisionMatch =
+    rule.missingDecisionPattern &&
+    (analysis.missingInformation ?? []).some((m) =>
+      rule.missingDecisionPattern!.test(m.decision)
+    );
+
+  // Filter out negated-only matches to avoid false positives (e.g., "no payment integration needed")
+  const nonNegatedMatches = matchingClauses.filter((c) => !c.isNegated);
+
+  if (nonNegatedMatches.length === 0 && !missingDecisionMatch) {
+    return null;
+  }
+
+  const hasConfirmedVerified = nonNegatedMatches.some(
+    (c) => c.source === 'CONFIRMED' && c.evidenceVerified !== false
+  );
+  const allConditional =
+    nonNegatedMatches.length > 0 &&
+    !missingDecisionMatch &&
+    nonNegatedMatches.every((c) => c.isConditional);
+
+  let certainty: DependencyCertainty = 'INFERRED';
+  if (allConditional) {
+    certainty = 'CONDITIONAL';
+  } else if (hasConfirmedVerified) {
+    certainty = 'EXPLICIT';
+  }
+
+  const sourceSet = new Set<string>();
+  for (const match of nonNegatedMatches) {
+    if (match.sourceTitle) {
+      sourceSet.add(match.sourceTitle);
+    }
+  }
+  if (missingDecisionMatch && rule.missingDecisionPattern) {
+    for (const m of analysis.missingInformation ?? []) {
+      if (rule.missingDecisionPattern.test(m.decision)) {
+        sourceSet.add(m.decision);
+      }
+    }
+  }
+
+  const sourceRequirements = Array.from(sourceSet);
+  const explanationPrefix =
+    certainty === 'CONDITIONAL'
+      ? 'Conditional/optional implication: '
+      : certainty === 'EXPLICIT'
+      ? 'Explicit requirement dependency: '
+      : '';
+
+  return {
+    id: rule.id,
+    category: rule.category,
+    unresolvedDecision: rule.unresolvedDecision,
+    affectedRequirements: [...rule.affectedRequirements],
+    impactExplanation: `${explanationPrefix}${rule.impactExplanation}`,
+    severity: rule.severity,
+    ruleBasis: rule.ruleBasis,
+    sourceRequirements: sourceRequirements.length > 0 ? sourceRequirements : undefined,
+    certainty,
+    relatedDependencies: [],
+  };
 }
 
 /**
- * Computes deterministic dependency impacts strictly from established analysis signals
- * and predefined technical dependency rules — clearly distinguishing possible impacts
- * from confirmed dependencies.
+ * Computes deterministic, explainable dependency impacts from an extensible rule registry
+ * with negation filtering, conditional detection, source traceability, deduplication,
+ * and cross-category linking. Zero additional Gemini calls.
  */
 export async function analyzeDependencies(
   originalRequest: string,
-  analysis: RequirementAnalysisResult
+  analysis: RequirementAnalysisResult,
+  rules: DependencyRule[] = DEPENDENCY_RULES
 ): Promise<DependencyImpactItem[]> {
-  const lower = originalRequest.toLowerCase();
-  const combined = combineAnalysisText(originalRequest, analysis);
-  const dependencies: DependencyImpactItem[] = [];
+  const safeRequest = typeof originalRequest === 'string' ? originalRequest : '';
+  const safeAnalysis: RequirementAnalysisResult = {
+    projectTitle: analysis?.projectTitle ?? '',
+    confirmedRequirements: Array.isArray(analysis?.confirmedRequirements)
+      ? analysis.confirmedRequirements
+      : [],
+    unclearRequirements: Array.isArray(analysis?.unclearRequirements)
+      ? analysis.unclearRequirements
+      : [],
+    missingInformation: Array.isArray(analysis?.missingInformation)
+      ? analysis.missingInformation
+      : [],
+    ambiguityAnalysis: Array.isArray(analysis?.ambiguityAnalysis)
+      ? analysis.ambiguityAnalysis
+      : [],
+    assumptionAnalysis: Array.isArray(analysis?.assumptionAnalysis)
+      ? analysis.assumptionAnalysis
+      : [],
+  };
 
-  const hasPaymentSignal =
-    /\b(payment|checkout|stripe|razorpay|paypal|billing|subscription|invoice|pay)\b/.test(combined);
+  const clauses = buildClauses(safeRequest, safeAnalysis);
+  const byId = new Map<string, DependencyImpactItem>();
+  const matchedRules: DependencyRule[] = [];
 
-  if (hasPaymentSignal) {
-    dependencies.push({
-      id: 'dep-payment-provider',
-      unresolvedDecision: 'Unspecified Payment Gateway & Currency Rules',
-      affectedRequirements: [
-        'Payment Integration',
-        'Checkout Flow',
-        'Transaction & Webhook Handling',
-        'Refund & Tax Calculation',
-      ],
-      impactExplanation:
-        'Possible impact: Selecting Stripe, Razorpay, or PayPal determines client SDKs, webhook verification, KYC lead time, and supported currencies. This is a potential architectural dependency until the gateway is confirmed.',
-      severity: 'HIGH',
-      ruleBasis: 'Deterministic Rule: Payment Signal -> Checkout & Transaction Architecture',
-    });
+  for (const rule of rules) {
+    if (byId.has(rule.id)) continue;
+    const item = evaluateRule(rule, clauses, safeAnalysis);
+    if (item) {
+      byId.set(rule.id, item);
+      matchedRules.push(rule);
+    }
   }
 
-  const hasAuthSignal =
-    /\b(auth|login|signup|register|account|user|profile|session|password|oauth)\b/.test(combined);
-
-  if (hasAuthSignal) {
-    dependencies.push({
-      id: 'dep-auth-method',
-      unresolvedDecision: 'Unspecified Authentication Method & Session Policy',
-      affectedRequirements: [
-        'Login & Registration Architecture',
-        'Account Security & Password Reset',
-        'Guest vs. Authenticated Flows',
-        'Protected API Endpoints',
-      ],
-      impactExplanation:
-        'Possible impact: Choosing between email/password, magic links, OAuth, or guest access may affect login architecture, token/cookie security, and user onboarding flows.',
-      severity: 'HIGH',
-      ruleBasis: 'Deterministic Rule: Auth Signal -> Login Architecture & Account Security',
-    });
+  // Link cross-category dependencies only when both rules actually matched
+  for (const rule of matchedRules) {
+    const item = byId.get(rule.id)!;
+    const related = (rule.relatedRuleIds ?? []).filter((relId) => byId.has(relId));
+    if (related.length > 0) {
+      item.relatedDependencies = related;
+    } else {
+      delete item.relatedDependencies;
+    }
   }
 
-  const hasRoleSignal =
-    /\b(admin|role|permission|staff|manager|moderator|rbac|dashboard|team|multi-user)\b/.test(
-      combined
-    );
-
-  if (hasRoleSignal) {
-    dependencies.push({
-      id: 'dep-user-roles',
-      unresolvedDecision: 'Unspecified User Roles & Permission Boundaries',
-      affectedRequirements: [
-        'Role-Based Access Control (RBAC)',
-        'Admin Panel Capabilities',
-        'Data Visibility & Ownership',
-      ],
-      impactExplanation:
-        'Possible impact: If multiple user types or staff levels exist, unspecified roles may affect authorization middleware, database ownership checks, and admin UI views.',
-      severity: 'HIGH',
-      ruleBasis: 'Deterministic Rule: Admin/Team Signal -> Permissions & Authorization',
-    });
-  }
-
-  const hasDeviceSignal =
-    /\b(mobile|responsive|desktop|tablet|ios|android|app|web|browser|modern)\b/.test(combined);
-
-  if (hasDeviceSignal) {
-    dependencies.push({
-      id: 'dep-supported-devices',
-      unresolvedDecision: 'Unspecified Supported Devices & Viewport Priorities',
-      affectedRequirements: [
-        'Responsive UI Layout',
-        'Navigation & Touch Interactions',
-        'Cross-Browser & Device QA',
-      ],
-      impactExplanation:
-        'Possible impact: Unspecified target devices (mobile-first web vs. desktop-heavy dashboard vs. native app) may affect layout complexity and testing scope.',
-      severity: 'MEDIUM',
-      ruleBasis: 'Deterministic Rule: UI/Device Signal -> Responsive Design & Testing',
-    });
-  }
-
-  const hasDeploymentSignal =
-    /\b(host|hosting|deploy|deployment|aws|vercel|cloud|server|domain|infrastructure)\b/.test(
-      combined
-    ) || analysis.missingInformation.some((m) => /host|deploy|infra/i.test(m.decision));
-
-  if (hasDeploymentSignal) {
-    dependencies.push({
-      id: 'dep-deployment-platform',
-      unresolvedDecision: 'Unspecified Deployment Platform & Infrastructure Ownership',
-      affectedRequirements: [
-        'Production Hosting & CI/CD',
-        'Environment Secrets & Domain DNS',
-        'Database & Media Storage Costs',
-      ],
-      impactExplanation:
-        'Possible impact: Unspecified deployment target (managed PaaS vs. client cloud account) may affect build configuration, CORS/cookie setup, and recurring hosting costs.',
-      severity: 'MEDIUM',
-      ruleBasis: 'Deterministic Rule: Hosting/Infra Signal -> Infrastructure & Deployment',
-    });
-  }
-
-  const hasDataRetentionSignal =
-    /\b(data|privacy|gdpr|retention|delete|export|analytics|history|audit|storage)\b/.test(
-      combined
-    );
-
-  if (hasDataRetentionSignal) {
-    dependencies.push({
-      id: 'dep-data-retention',
-      unresolvedDecision: 'Unspecified Data Retention, Privacy & Export Rules',
-      affectedRequirements: [
-        'Database Schema & Archival',
-        'Account Deletion & Privacy Compliance',
-        'Backup & Audit Logging',
-      ],
-      impactExplanation:
-        'Possible impact: Unspecified retention or privacy expectations may affect database soft-delete design, user data export, and compliance requirements.',
-      severity: 'LOW',
-      ruleBasis: 'Deterministic Rule: Data/Storage Signal -> Database & Privacy Decisions',
-    });
-  }
-
-  if (
-    lower.includes('clothing') ||
-    lower.includes('product') ||
-    lower.includes('e-commerce') ||
-    lower.includes('ecommerce')
-  ) {
-    dependencies.push({
-      id: 'dep-catalog-variants',
-      unresolvedDecision: 'Product Variants (Size/Color) & Inventory Tracking Rules',
-      affectedRequirements: [
-        'Product Detail Pages',
-        'Shopping Cart Line Items',
-        'Admin Inventory Management',
-      ],
-      impactExplanation:
-        'Possible impact: Apparel or multi-option catalogs often require per-SKU variant matrices and stock validation, which shapes the product schema and cart logic.',
-      severity: 'MEDIUM',
-      ruleBasis: 'Deterministic Rule: Catalog Signal -> SKU & Cart Data Model',
-    });
-  }
-
-  if (
-    /\b(asap|urgent|soon|quickly|deadline|timeline|launch)\b/.test(combined) ||
-    analysis.missingInformation.some((m) => /timeline|deadline|launch/i.test(m.decision))
-  ) {
-    dependencies.push({
-      id: 'dep-timeline-mvp',
-      unresolvedDecision: 'Target Launch Date & MVP Scope Boundary',
-      affectedRequirements: [
-        'Feature Prioritization (Day 1 vs. Phase 2)',
-        'Third-Party Sandbox & Approval Lead Times',
-        'QA & Launch Readiness',
-      ],
-      impactExplanation:
-        'Possible impact: Without a concrete launch date, non-essential features may delay core MVP milestones or conflict with external verification lead times.',
-      severity: 'MEDIUM',
-      ruleBasis: 'Deterministic Rule: Timeline Signal -> Milestone & MVP Scoping',
-    });
-  }
-
-  return dependencies;
+  return Array.from(byId.values());
 }

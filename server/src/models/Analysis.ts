@@ -8,6 +8,7 @@ import {
 } from '../services/ai/types';
 
 export type AnalysisStatus = 'DRAFT' | 'IN_REVIEW' | 'READY';
+export type BriefSyncStatus = 'SYNCED' | 'OUT_OF_DATE' | 'MANUAL_OVERRIDE' | 'FAILED';
 
 export interface IAnalysis extends Document {
   _id: mongoose.Types.ObjectId;
@@ -23,6 +24,16 @@ export interface IAnalysis extends Document {
   dependencyAnalysis: DependencyImpactItem[];
   summaryNotes?: string;
   finalBrief?: string;
+  aiProvider?: 'asi1' | 'gemini' | 'mock';
+  inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT' | 'IMAGE';
+  inputFileName?: string;
+  briefSourceVersion?: number;
+  briefSyncedVersion?: number;
+  briefSourceHash?: string;
+  briefManualOverride?: boolean;
+  briefLastSyncedAt?: Date | null;
+  briefSyncStatus?: BriefSyncStatus;
+  briefLastError?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -79,6 +90,49 @@ const analysisSchema = new Schema<IAnalysis>(
       default: '',
     },
     finalBrief: {
+      type: String,
+      default: '',
+    },
+    aiProvider: {
+      type: String,
+      enum: ['asi1', 'gemini', 'mock'],
+      default: 'asi1',
+    },
+    inputSourceType: {
+      type: String,
+      enum: ['TEXT', 'PDF', 'DOCX', 'TXT', 'IMAGE'],
+      default: 'TEXT',
+    },
+    inputFileName: {
+      type: String,
+      default: '',
+    },
+    briefSourceVersion: {
+      type: Number,
+      default: 0,
+    },
+    briefSyncedVersion: {
+      type: Number,
+      default: 0,
+    },
+    briefSourceHash: {
+      type: String,
+      default: '',
+    },
+    briefManualOverride: {
+      type: Boolean,
+      default: false,
+    },
+    briefLastSyncedAt: {
+      type: Date,
+      default: null,
+    },
+    briefSyncStatus: {
+      type: String,
+      enum: ['SYNCED', 'OUT_OF_DATE', 'MANUAL_OVERRIDE', 'FAILED'],
+      default: 'SYNCED',
+    },
+    briefLastError: {
       type: String,
       default: '',
     },

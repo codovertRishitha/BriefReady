@@ -65,7 +65,7 @@ function AuthShell({
 }
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { login, startDemoSession } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -73,6 +73,21 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
+
+  const handleTryDemo = async () => {
+    setError(null);
+    setDemoLoading(true);
+    try {
+      const seededAnalysisId = await startDemoSession();
+      toast('Started isolated Judge Demo session');
+      navigate(`/analyses/${seededAnalysisId}/clarification`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to start demo session');
+    } finally {
+      setDemoLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,6 +160,30 @@ export function LoginPage() {
         <Button type="submit" className="w-full" size="lg" loading={loading}>
           Sign in <ArrowRight className="h-4 w-4" />
         </Button>
+
+        <div className="relative py-1">
+          <div className="absolute inset-0 flex items-center">
+            <div className="w-full border-t border-line" />
+          </div>
+          <div className="relative flex justify-center text-[11px] uppercase">
+            <span className="bg-surface-elevated px-2 text-ink-muted">or</span>
+          </div>
+        </div>
+
+        <Button
+          type="button"
+          variant="secondary"
+          className="w-full"
+          size="lg"
+          loading={demoLoading}
+          onClick={() => void handleTryDemo()}
+        >
+          <Sparkles className="h-4 w-4 text-brand-500" />
+          Try Judge Demo
+        </Button>
+        <p className="text-center text-[11px] text-ink-muted">
+          Launches an isolated, synthetic 2-hour sandbox with no real user data.
+        </p>
 
         <p className="text-center text-xs text-ink-secondary">
           Don&apos;t have an account?{' '}

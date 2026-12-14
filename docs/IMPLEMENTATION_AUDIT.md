@@ -1,189 +1,979 @@
-# BriefReady — Implementation Audit Report
+# BriefReady — Round 3 Repository Audit & Implementation Plan
 
-**Audit Date:** December 9, 2026  
-**Repository:** `BriefReady` (nested under `D:\BriefsReady\BriefReady`, branch `kavish`)  
-**Scope:** Full-stack source code, configuration, deployment manifests, and Git history audited against the original BriefReady proposal and existing `README.md`.
+**Audit Date:** December 11, 2026  
+**Repository:** `D:\BriefsReady\BriefReady`  
+**Branch:** `kavish` (tracking `origin/kavish` at `f38ad33`; `main` / `origin/main` at `8e0d973`)  
+**Remotes:** `origin` (`https://github.com/kavishsivak/BriefReady.git`), `upstream` (`https://github.com/codovertRishitha/BriefReady.git`)  
+**Phase:** Phase 0 — Audit & Planning (No implementation changes made)
+
+> **Note on Pre-Existing Working Tree State:** Prior to this audit, `docs/IMPLEMENTATION_AUDIT.md` was already modified in the working tree (cleared to 0 bytes relative to `HEAD` commit `f38ad33`). Per project instructions, all verified findings from the repository and Round 2 baseline are preserved and expanded into this authoritative Round 3 audit.
 
 ---
 
 ## 1. Executive Summary
 
-BriefReady is a full-stack TypeScript web application (`client/` React + Vite + Tailwind CSS; `server/` Express + Mongoose + `@google/genai`) that converts informal client project requests into structured requirement analyses, deterministic dependency impact maps, prioritized clarification questions, two-column scope checklists, and editable/shareable Markdown project briefs.
+BriefReady is a full-stack TypeScript application (`client/` React 18 + Vite + Tailwind CSS; `server/` Express + Mongoose + `@google/genai`) that transforms informal client requests into structured requirement analyses, deterministic dependency impact maps, prioritized clarification questions, two-column scope checklists, and editable/shareable Markdown briefs.
 
-Overall, **the core MVP proposed for BriefReady is substantially implemented and architecturally coherent**. Unlike many hackathon prototypes, it includes real MongoDB persistence across 6 Mongoose collections, JWT/cookie authentication, Zod validation on both API inputs and Gemini JSON outputs, deterministic quote-verification (`verifyEvidenceQuote`), a rule-based dependency engine (`analyzeDependencies`), soft-delete/restore for clarification questions, and scoped read-only public share links.
+### Verified Baseline Strengths
+- **Coherent MVP Architecture:** Real MongoDB persistence across 6 Mongoose models (`User`, `UserSettings`, `Analysis`, `ClarificationQuestion`, `ScopeItem`, `ShareLink`), Zod validation on API inputs and Gemini JSON outputs, JWT + HTTP-only cookie authentication, and scoped/expiring/revocable read-only share links.
+- **Anti-Hallucination Guardrails:** `verifyEvidenceQuote()` (`server/src/services/ai/requirementAnalysisService.ts`) checks AI-quoted evidence against the original request; `questionsAndScopeService.ts` enforces `selected: false` and `isOptionalRecommendation: true` on optional AI suggestions.
+- **Prompt Injection Defense:** Client requests are wrapped in `<CLIENT_REQUEST>...</CLIENT_REQUEST>` tags with explicit system instructions to treat them as untrusted data.
 
-However, the audit identified **notable gaps and discrepancies**:
-- **Zero automated tests and no linter configuration** exist in either `client/` or `server/`.
-- **Local verification is blocked** because `node_modules` are not installed in `client/` or `server/`, preventing `tsc` and `vite build` execution without installing packages.
-- **`server/.env.example` is outdated**: it claims leaving `GEMINI_API_KEY` blank activates a built-in mock analyzer, but the mock analyzer was removed in commit `e76bd14` and `geminiClient.ts` now throws `503 AI_NOT_CONFIGURED`.
-- **Editing is partial**: users can edit project title, status, clarification questions, scope items, and the final brief Markdown, but cannot edit individual confirmed/unclear/missing requirement items in the UI.
-- **No direct third-party integrations** (Gmail, Slack, WhatsApp) or **interactive client approval workflows** exist; inputs are pasted manually and share links are strictly read-only.
-
----
-
-## 2. Original Proposal Summary
-
-- **Identity:** *BriefReady* — *"From Vague to Clear, Make Every Scope Appear."*
-- **Problem:** Freelancers and small agencies receive informal, ambiguous, and incomplete client requests via email/chat/calls, causing scope creep, misestimation, and rework.
-- **Proposed Workflow:** Capture raw request → Extract & classify requirements (Confirmed, Unclear, Missing) with supporting evidence → Detect ambiguities, assumptions, and contradictions → Generate prioritized clarification questions → Run rule-based dependency impact analysis → Suggest optional scope checklist items → Consolidate into an editable project brief.
-- **Proposed Stack:** React, TypeScript, Tailwind CSS, Node.js, Express.js, Google Gemini API, Zod, Rule-Based Dependency Engine, GitHub, Vercel, Render.
-- **Proposed Team:** Rishitha Doddi, Kavish Arora.
+### Critical Gaps & Round 3 Readiness Findings
+1. **Zero Automated Tests, Linting, or CI:** Neither `client/` nor `server/` has test runners, test files, ESLint config, or `.github/workflows/`.
+2. **Broken Offline/Mock Mode & Outdated `.env.example`:** `server/.env.example` still claims leaving `GEMINI_API_KEY` blank activates a built-in mock analyzer, but `geminiClient.ts` throws `503 AI_NOT_CONFIGURED`.
+3. **Local Build Blocked Without Install:** `client/node_modules` and `server/node_modules` are absent, and Docker Desktop daemon is not currently running locally (`//./pipe/dockerDesktopLinuxEngine` unavailable).
+4. **No Brief Auto-Sync:** Editing requirements, questions, or scope items updates MongoDB, but `analysis.finalBrief` is only updated when the user manually clicks "Regenerate Brief" + "Save Brief" in `ClarificationScopePage.tsx`.
+5. **No Individual Requirement Editing/Reclassification:** `RequirementAnalysisPage.tsx` renders requirement cards read-only; only `projectTitle` and `status` are editable in the UI even though `updateAnalysisSchema` accepts requirement arrays.
+6. **Limited Dependency Engine:** `dependencyAnalysisService.ts` is hardcoded to 8 regex/keyword rules.
+7. **No Email Provider, File Upload, or Multi-User Collaboration:** No `nodemailer`/Resend/Postmark, no `multer`/PDF/DOCX parsing, and all analyses are strictly single-owner (`analysis.userId === req.user.id`).
 
 ---
 
-## 3. Proposed Features vs. Completed Features Matrix
+## 2. Actual Technology Stack & Version Inventory
 
-| Feature | Original Proposal | Actual Implementation | Status | Evidence / Implementation Details | Remaining Gaps |
-|---|---|---|---|---|---|
-| Informal request input | Accept raw client requirements from text, emails, or chat | Textarea (10–15,000 chars) + optional title + "Load Example" preset | **Implemented** | `client/src/pages/DashboardPage.tsx`, `server/src/schemas/analysisSchemas.ts` (`createAnalysisSchema`) | No file upload or direct email/chat import |
-| Requirement extraction | Extract individual requirements using Gemini | Structured JSON extraction via `@google/genai` | **Implemented** | `server/src/services/ai/requirementAnalysisService.ts` (`analyzeRequirements`), `geminiClient.ts` | Requires valid `GEMINI_API_KEY`; no offline fallback |
-| Evidence extraction | Associate requirements with supporting quotes | Extracts `evidence` / `originalWording` / `originalText` + deterministic `verifyEvidenceQuote()` check | **Implemented** | `requirementAnalysisService.ts` (L121–135), `RequirementAnalysisPage.tsx` (L285–287, L317–321) | `verifyEvidenceQuote` falls back to 80% bag-of-words overlap, not strict contiguous span matching |
-| Requirement classification | Classify as Confirmed, Unclear, or Missing | Separates `confirmedRequirements`, `unclearRequirements`, and `missingInformation` | **Implemented** | `Analysis.ts`, `requirementAnalysisService.ts`, `RequirementAnalysisPage.tsx` | Individual requirement cards cannot be edited or reclassified in the UI |
-| Ambiguity detection | Identify vague or ambiguous statements | `ambiguityAnalysis` with `AMBIGUITY` and `SUBJECTIVE_TERM` kinds | **Implemented** | `requirementAnalysisService.ts` (L66–82), `RequirementAnalysisPage.tsx` (L432–476) | Read-only display with detail modal; no inline resolution |
-| Assumption detection | Identify assumptions requiring confirmation | `assumptionAnalysis` + `potentialAssumptions` inside `unclearRequirements` | **Implemented** | `requirementAnalysisService.ts` (L83–94, L306–317), `RequirementAnalysisPage.tsx` | Read-only display |
-| Contradiction detection | Identify conflicting requirements | `contradictions` array in AI schema mapped into `ambiguityAnalysis` with `kind: 'CONFLICT'` | **Implemented** | `requirementAnalysisService.ts` (L95–106, L294–303) | Rendered inside Ambiguity & Assumption section rather than a dedicated Contradictions panel |
-| Dependency analysis | Identify potential dependencies between requirements | 8 deterministic regex/signal rules | **Implemented** | `server/src/services/ai/dependencyAnalysisService.ts` (`analyzeDependencies`) | Fixed set of 8 rules; does not dynamically parse arbitrary domain dependencies |
-| Dependency impact analysis | Explain how unresolved decisions affect other components | Outputs `unresolvedDecision`, `affectedRequirements`, `impactExplanation`, `severity`, `ruleBasis` | **Implemented** | `dependencyAnalysisService.ts`, `RequirementAnalysisPage.tsx` (L479–568) | Static after initial creation; does not re-run when questions are resolved |
-| Clarification questions | Generate contextual questions to resolve gaps | AI-generated questions with `category`, `relatedRequirement`, `whyItMatters`, CRUD + soft-delete/restore | **Implemented** | `questionsAndScopeService.ts`, `questionController.ts`, `ClarificationScopePage.tsx` | No UI control to reorder questions despite `order` field in DB |
-| Question prioritisation | Categorise or rank questions by importance | `HIGH` / `MEDIUM` / `LOW` priority enum, editable per question in UI | **Implemented** | `ClarificationQuestion.ts`, `ClarificationScopePage.tsx` (L598–609) | Questions are not auto-sorted by priority in UI (sorted by `order`, then `createdAt`) |
-| Scope recommendations | Generate relevant additional feature suggestions | Separates `coreScope` from `optionalRecommendations` (`isOptionalRecommendation: true`) | **Implemented** | `questionsAndScopeService.ts` (L173–198), `ScopeItem.ts` | — |
-| Editable scope checklist | Review, select, reject, or edit recommendations | Two-column checklist: toggle, bulk select/clear, inline edit, add custom, delete, promote optional to core | **Implemented** | `scopeController.ts`, `ClarificationScopePage.tsx` (L709–1054) | `updateScopeItemSchema` has unused `resolved` field |
-| Project brief generation | Consolidate analysis into a structured project brief | AI generates initial Markdown `finalBrief`; client has `buildBriefMarkdown()` regenerator | **Implemented** | `questionsAndScopeService.ts` (L81–89), `ClarificationScopePage.tsx` (L73–116, L1056–1108) | `finalBrief` does not auto-sync when scope/questions change unless user clicks "Regenerate Brief" |
-| Editable output | Allow user to modify generated results | Editable title, status, questions, scope items, and final brief Markdown | **Partially implemented** | `RequirementAnalysisPage.tsx`, `ClarificationScopePage.tsx` | Confirmed/unclear/missing requirements and dependencies are read-only in UI despite backend `PATCH` support |
-| Persistence | Store and retrieve project information | Full MongoDB + Mongoose persistence for users, settings, analyses, questions, scope, share links | **Implemented** | `server/src/models/*`, `analysisController.ts`, `HistoryPage.tsx` | Relies on `Schema.Types.Mixed` for nested analysis arrays |
-| Sharing / export | Share or export outputs | Scoped read-only share links (`FULL`, `ANALYSIS`, `QUESTIONS`, `SCOPE`) + `.md` export + clipboard copy | **Implemented** | `shareController.ts`, `ShareModal.tsx`, `SharedBriefPage.tsx`, `ClarificationScopePage.tsx` | No PDF/DOCX export; shared links are read-only (no client comment/approval) |
+### Root & Tooling
+- **Node.js (observed):** `v24.18.0`
+- **npm (observed):** `11.16.0` (Note: `npm.ps1` is blocked by Windows PowerShell ExecutionPolicy; `npm.cmd` works)
+- **Docker CLI (observed):** `29.9.3` (daemon currently stopped)
 
----
+### Frontend (`client/package.json` & `client/package-lock.json`)
+| Package | Declared / Resolved | Purpose |
+|---|---|---|
+| `react`, `react-dom` | `^18.3.1` | UI framework |
+| `react-router-dom` | `^7.1.1` | Client-side routing (`BrowserRouter`) |
+| `typescript` | `^5.7.2` | Strict type checking (`noEmit: true`) |
+| `vite` | `7.3.8` (resolved via lockfile; not directly in `devDependencies`) | Dev server (port `5180`) & bundler |
+| `@vitejs/plugin-react` | `^4.3.4` | React Fast Refresh & JSX |
+| `tailwindcss` | `^3.4.17` | Utility CSS (`postcss` `^8.4.49`, `autoprefixer` `^10.4.20`) |
+| `framer-motion` | `^11.15.0` | Animations |
+| `lucide-react` | `^0.469.0` | Icons |
+| `zod` | `^3.24.1` | Auth form validation |
+| `rollup` (override) | `npm:@rollup/wasm-node@^4.70.0` | Vercel Linux Rollup native-binary workaround |
 
-## 4. Actual Technology Stack & Comparison
-
-| Category | Proposed Technology | Actually Used Technology | Evidence of Usage | Role in Application | Difference from Proposal |
-|---|---|---|---|---|---|
-| **Frontend** | React, TypeScript, Tailwind CSS | `react` `^18.3.1`, `react-dom` `^18.3.1`, `typescript` `^5.7.2`, `tailwindcss` `^3.4.17` | `client/package.json`, `client/tailwind.config.js` | UI framework, type safety, utility-first styling with CSS variables for light/dark themes | Matches proposal |
-| **Frontend (Added)** | — | `vite` `^4.3.4` (plugin), `react-router-dom` `^7.1.1`, `framer-motion` `^11.15.0`, `lucide-react` `^0.469.0` | `client/package.json`, `client/vite.config.ts`, `client/src/App.tsx`, `LandingPage.tsx` | Bundler/dev server, SPA routing, UI animations, iconography | Added during implementation; `zod` `^3.24.1` also used in `AuthPages.tsx` |
-| **Backend** | Node.js, Express.js | Node.js (v24.18.0 local; 22+ targeted), `express` `^4.21.2`, `typescript` `^5.7.2`, `tsx` `^4.19.2` | `server/package.json`, `server/src/app.ts`, `server/src/server.ts` | REST API server and orchestration layer | Added TypeScript + `tsx` on backend |
-| **AI & Validation** | Google Gemini API, Zod | `@google/genai` `^3.7.0` (default `gemini-3.5-flash-lite`), `zod` `^3.24.1` | `server/src/services/ai/geminiClient.ts`, `requirementAnalysisService.ts`, `server/src/schemas/*` | Structured JSON generation and strict request/AI-response schema validation | Upgraded to `@google/genai` SDK and `gemini-3.5-flash-lite` |
-| **Dependency Engine** | Rule-Based Dependency Engine | Custom TypeScript regex/signal rule engine (8 rules) | `server/src/services/ai/dependencyAnalysisService.ts` | Deterministic mapping of unresolved decisions to affected areas | Implemented as pure TS module |
-| **Database** | *(Not specified)* | MongoDB + `mongoose` `^8.9.5` | `server/src/config/db.ts`, `server/src/models/*` | Persistent storage for 6 collections | Introduced during implementation |
-| **Auth & Security** | *(Not specified)* | `jsonwebtoken` `^9.0.2`, `bcryptjs` `^2.4.3`, `cookie-parser` `^1.4.7`, `helmet` `^8.0.0`, `cors` `^2.8.5`, custom `rateLimit.ts` | `server/src/controllers/authController.ts`, `server/src/middleware/*`, `server/src/app.ts` | Cookie + Bearer JWT auth, password hashing, security headers, CORS, AI rate limiting | Introduced during implementation |
-| **Testing & Dev Tools** | *(Not specified)* | No test runner, no ESLint/Prettier config | `client/package.json`, `server/package.json` | Type-checking via `tsc` / `tsc -b` only | No automated testing or linting implemented |
-| **Deployment / VCS** | GitHub, Vercel, Render | GitHub (`origin`/`upstream`), `client/vercel.json`, `client/.env.production`, `render.yaml`, `DEPLOYMENT.md` | `render.yaml`, `client/vercel.json`, `client/.env.production` | Repo hosting, Vercel SPA rewrite config, Render web service blueprint | Configured for Vercel + Render; live runtime not verified in this audit |
-
----
-
-## 5. Actual System Architecture & Implementation Details
-
-1. **Frontend (`client/src/`)**: Single-page React application with `AuthContext`, `ThemeContext`, and `ToastContext`. Protected routes (`ProtectedRoute.tsx`) wrap `/dashboard`, `/history`, `/settings`, `/analyses/:id/requirements`, and `/analyses/:id/clarification`. Public routes are `/`, `/login`, `/register`, and `/shared/:token`.
-2. **API Client (`client/src/lib/api.ts`)**: Fetch wrapper with a 95-second `AbortController` timeout, `credentials: 'include'` for HTTP-only cookies, and `localStorage` (`briefready_token_fallback`) Bearer token fallback for cross-origin deployments.
-3. **Backend API (`server/src/app.ts`)**: Express app with `trust proxy`, `helmet()`, `cors()` (allowing `CLIENT_URL`, `http://localhost:5180`, and a hardcoded Vercel origin), `express.json({ limit: '1mb' })`, `cookieParser()`, and routes under `/api/health`, `/api/auth`, `/api/analyses`, `/api/settings`, and `/api/shared`.
-4. **AI & Deterministic Pipeline (`analysisController.ts` → `createAnalysis`)**:
-   - Guards against concurrent analyses per user via an in-memory `Set` (`inFlightAnalyses`) and an in-memory rate limiter (`20` requests per `15` minutes).
-   - **Call 1 (`analyzeRequirements`)**: Wraps user text in `<CLIENT_REQUEST>` tags with prompt-injection instructions, invokes Gemini (`temperature: 0.15`, `responseMimeType: 'application/json'`), validates with `aiRequirementResponseSchema` (Zod), and runs `verifyEvidenceQuote()` on quotes.
-   - **Deterministic Step (`analyzeDependencies`)**: Evaluates 8 keyword/regex rules against the request and extracted items to produce `DependencyImpactItem[]`.
-   - **Call 2 (`generateQuestionsAndScope`)**: Sends the original request, validated analysis, and dependency impacts to Gemini (`temperature: 0.25`), validates with `aiQuestionsAndScopeSchema`, and forces `selected: false` on all `optionalRecommendations`.
-   - **Persistence**: Saves `Analysis`, `ClarificationQuestion[]`, and `ScopeItem[]` to MongoDB.
+### Backend (`server/package.json` & `server/package-lock.json`)
+| Package | Declared / Resolved | Purpose |
+|---|---|---|
+| `express` | `^4.21.2` | HTTP API server (`app.set('trust proxy', 1)`) |
+| `typescript` | `^5.7.2` | Compiles to `dist/` (`module: CommonJS`) |
+| `tsx` | `^4.19.2` | Dev watch runner (`tsx watch src/server.ts`) |
+| `mongoose` | `^8.9.5` | MongoDB ODM |
+| `@google/genai` | `^3.7.0` | Gemini SDK (default model `gemini-3.5-flash-lite`) |
+| `zod` | `^3.24.1` | Env, request body, and AI JSON validation |
+| `jsonwebtoken` | `^9.0.2` | JWT signing/verification |
+| `bcryptjs` | `^2.4.3` | Password hashing (cost factor 12) |
+| `cookie-parser` | `^1.4.7` | Parses `briefready_token` cookie |
+| `cors` | `^2.8.5` | Origin allowlist with `credentials: true` |
+| `helmet` | `^8.0.0` | Security headers |
+| `dotenv` | `^16.4.7` | Loads `.env` |
 
 ---
 
-## 6. End-to-End Data Flow
+## 3. Architecture Overview & Execution Flows
 
-`User Input (DashboardPage)` → `POST /api/analyses (validateBody + aiAnalysisRateLimit + requireAuth)` → `analyzeRequirements() [Gemini Call #1 + Zod + verifyEvidenceQuote()]` → `analyzeDependencies() [8 Deterministic Rules]` → `generateQuestionsAndScope() [Gemini Call #2 + Zod]` → `MongoDB (Analysis, ClarificationQuestion, ScopeItem)` → `HTTP 201 AnalysisBundle` → `RequirementAnalysisPage (Step 1)` → `ClarificationScopePage (Step 2: Questions, Scope, Editable Brief, Export/Share)` → `Optional Public Read-Only View (GET /api/shared/:token → SharedBriefPage)`.
+```mermaid
+flowchart LR
+    U["Browser (React 18 + Vite)"] -->|"/api/* (Cookie + Bearer fallback)"| API["Express API (server/src/app.ts)"]
+    API -->|"1. Extract & Classify"| AI1["analyzeRequirements() + verifyEvidenceQuote()"]
+    AI1 -->|"2. Deterministic Rules"| DEP["analyzeDependencies() (8 rules)"]
+    DEP -->|"3. Questions, Scope & Brief"| AI2["generateQuestionsAndScope()"]
+    AI2 --> DB[("MongoDB (6 Collections)")]
+    API -->|"GET /api/shared/:token"| PUB["SharedBriefPage (Read-Only)"]
+```
 
----
-
-## 7. Differences from the Original Proposal
-
-- **Database & Auth Added**: The proposal did not specify a database or authentication mechanism; the implementation added MongoDB/Mongoose, `bcryptjs`, and JWT (HTTP-only cookie + Bearer fallback).
-- **Two-Call AI Pipeline**: Instead of a single monolithic prompt or separate calls for questions and scope, `analysisController.ts` executes two Gemini calls (`analyzeRequirements` and `generateQuestionsAndScope`) with deterministic `analyzeDependencies` in between. (`clarificationService.ts` and `scopeSuggestionService.ts` exist as unused single-purpose wrappers.)
-- **Contradictions Merged into Ambiguity Stream**: The AI prompt extracts a separate `contradictions` array, which is merged into `ambiguityAnalysis` with `kind: 'CONFLICT'` rather than stored/rendered as a separate top-level section.
-- **Mock Analyzer Removed**: Earlier development included a mock analyzer (still referenced in `server/.env.example`), which was removed in commit `e76bd14` in favor of live `@google/genai` calls only.
-- **Interactive Client Clarification Deferred**: Share links support scoped read-only viewing (`FULL`, `ANALYSIS`, `QUESTIONS`, `SCOPE`) with 14-day expiration and revocation, rather than client-side commenting or approval workflows.
-
----
-
-## 8. Known Bugs, Discrepancies, and Limitations
-
-### Confirmed Issues & Discrepancies
-
-| Issue | Severity | Evidence | Reproduction / Verification | Suggested Resolution |
-|---|---|---|---|---|
-| `server/.env.example` documents a removed mock analyzer | Medium | `server/.env.example` (L8) vs `server/src/services/ai/geminiClient.ts` (L14–20) | Leave `GEMINI_API_KEY=""` and `POST /api/analyses`; server returns `503 AI_NOT_CONFIGURED` instead of running a mock analyzer | Update `.env.example` comment to clarify `GEMINI_API_KEY` is required for analysis |
-| Dead `resolved` field in `updateScopeItemSchema` | Low | `server/src/schemas/analysisSchemas.ts` (L68) vs `server/src/models/ScopeItem.ts` | `ScopeItem` has `selected`, not `resolved`; passing `resolved` is silently ignored by Mongoose | Remove `resolved` from `updateScopeItemSchema` |
-| `finalBrief` does not auto-sync with scope/question edits | Medium | `client/src/pages/ClarificationScopePage.tsx` (L125, L1071) | Edit scope checkboxes or resolve questions after creation; `briefDraft` still shows initial AI `finalBrief` until "Regenerate Brief" is clicked | Track dirty state or prompt/auto-update brief sections |
-| Auth routes lack rate limiting | Medium | `server/src/routes/authRoutes.ts` vs `server/src/middleware/rateLimit.ts` (L17) | `createRateLimiter` is only applied to `POST /api/analyses`, not `/register` or `/login` | Apply `createRateLimiter` to `/api/auth/login` and `/api/auth/register` |
-| Non-expiring JWTs by default | Medium | `server/src/config/env.ts` (L10), `render.yaml` (L19), `authController.ts` (L19) | Default `JWT_EXPIRES_IN=never` issues tokens with no `exp` claim and 10-year cookies | Default to `7d` in production and add refresh/rotation if needed |
-
-### Potential Risks & Unverified Concerns
-
-- **Nested analysis arrays use `Schema.Types.Mixed`** (`Analysis.ts` L53–76) and `z.array(z.any())` (`analysisSchemas.ts` L18–23), which could allow malformed objects if `PATCH /api/analyses/:id` is called directly.
-- **In-memory concurrency guard & rate limiter** (`inFlightAnalyses` Set in `analysisController.ts`, `buckets` Map in `rateLimit.ts`) will not coordinate across multiple server instances and reset on restart.
-- **Hardcoded production URLs** in `server/src/app.ts` (L20) and `client/src/lib/api.ts` (L21) couple the codebase to specific Render/Vercel deployments.
-- **Unused `summaryNotes` field** in `Analysis.ts` and `updateAnalysisSchema` is never surfaced in the frontend.
-- **Missing `order` UI controls** for `ClarificationQuestion` and `ScopeItem`.
+### Core Execution Flows
+1. **Analysis Creation (`POST /api/analyses` — `analysisController.ts:createAnalysis`):**
+   - Protected by `requireAuth` and `aiAnalysisRateLimit` (20 requests / 15 min per user, bypassed when `NODE_ENV === 'test'`).
+   - Uses an in-memory `Set<string>` (`inFlightAnalyses`) to prevent concurrent analyses per user.
+   - Executes 3 sequential steps: `analyzeRequirements()` (Gemini call 1) → `analyzeDependencies()` (deterministic) → `generateQuestionsAndScope()` (Gemini call 2).
+   - Persists `Analysis`, `ClarificationQuestion[]`, and `ScopeItem[]` in MongoDB (non-transactional sequential writes).
+2. **Authentication (`authController.ts`, `middleware/auth.ts`, `lib/api.ts`, `AuthContext.tsx`):**
+   - `register` / `login` issue a JWT signed with `JWT_SECRET` (`JWT_EXPIRES_IN` defaults to `'never'`), set an `httpOnly` cookie `briefready_token`, and also return `token` in the JSON body.
+   - Frontend stores `token` in `localStorage` (`briefready_token_fallback`) and sends both `credentials: 'include'` and `Authorization: Bearer <token>`.
+3. **Read-Only Sharing (`shareController.ts`, `SharedBriefPage.tsx`):**
+   - `POST /api/analyses/:id/share` creates a 24-byte `base64url` token scoped to `FULL | ANALYSIS | QUESTIONS | SCOPE` with optional `expiresInDays` (1–90; UI hardcodes 14 days).
+   - `GET /api/shared/:token` returns sanitized analysis data without `userId` or account fields.
 
 ---
 
-## 9. Unfinished & Partially Implemented Features
+## 4. Existing Features & Implementation Status
 
-- **Requirement-level editing**: `RequirementAnalysisPage.tsx` only allows editing `projectTitle` and `status`; individual confirmed/unclear/missing/dependency items cannot be edited or manually added in the UI.
-- **Automated testing & linting**: No unit, integration, or E2E tests exist; no ESLint/Prettier setup exists.
-- **External integrations**: Gmail, Slack, and WhatsApp intake integrations (proposal roadmap) are not implemented.
-- **Client-facing approvals & versioning**: Shared briefs are read-only; no client response submission, approval state, or requirement version history exists.
-- **Visual documentation assets**: No screenshots or demo GIFs exist in the repository (`client/public/favicon.svg` is the only image asset).
-
----
-
-## 10. Technical Challenges & Implementation Decisions
-
-*(Note: Commit history covers 9 commits from Dec 6–8, 2026, primarily initial implementation and Render/Vercel deployment hardening; sprint-level discussions are not recorded in the repo. The points below are substantiated directly from code and commit history.)*
-
-1. **Structured LLM Output & Prompt Injection Defense**: `requirementAnalysisService.ts` and `questionsAndScopeService.ts` wrap untrusted input in `<CLIENT_REQUEST>` tags, enforce JSON mime output, unwrap single-element arrays returned by Gemini, and validate all fields with Zod (`safeParse` + `.catch()` fallbacks for enums).
-2. **Preventing Fabricated Evidence**: `verifyEvidenceQuote()` (`requirementAnalysisService.ts` L121–135) deterministically checks whether AI-quoted evidence appears in the original request (exact normalized substring or ≥80% multi-word overlap) and flags unverified quotes in the UI.
-3. **Separating Confirmed Scope from AI Suggestions**: `questionsAndScopeService.ts` enforces `selected: false` and `isOptionalRecommendation: true` on all optional recommendations so AI ideas cannot silently enter confirmed scope.
-4. **Cross-Origin Deployment Fixes (from Git history)**: Commits `58ec09c` through `8e0d973` addressed Vercel Rollup override issues (`2bce5fc`), CORS origins (`26b562a`), mixed-content `http://` to `https://` normalization (`61791ce`), API key quote stripping and key redaction in error logs (`93b74cd`), and updating the default model to `gemini-3.5-flash-lite` (`8e0d973`).
-
----
-
-## 11. Future Roadmap & Recommendations
-
-### Immediate Fixes (Pre-Demo / Pre-Submission)
-1. Install dependencies and verify clean `npm run build` in both `server/` and `client/`.
-2. Fix `server/.env.example` comment regarding the removed mock analyzer.
-3. Add rate limiting to `/api/auth/login` and `/api/auth/register`.
-4. Capture genuine application screenshots for `README.md`.
-
-### MVP Completion
-5. Add inline editing/reclassification for confirmed, unclear, and missing requirements in `RequirementAnalysisPage.tsx`.
-6. Add minimal smoke/unit tests (especially for `verifyEvidenceQuote`, `analyzeDependencies`, and Zod schemas) and ESLint configuration.
-7. Remove unused `resolved` field in `updateScopeItemSchema` and unused `summaryNotes` or expose it in the UI.
-
-### Original Proposal Roadmap (Still Unimplemented)
-8. **Intelligent Integrations**: Direct import from Gmail, Slack, and WhatsApp.
-9. **Collaborative Client Clarification**: Interactive client responses, approval workflows, and status updates on shared links.
-10. **Project Lifecycle Intelligence**: Requirement version history, scope-change detection, and PM tool exports (Jira/Linear/ClickUp).
-11. **Advanced AI & Evaluation**: Domain-specific requirement datasets and regression benchmarks.
-
----
-
-## 12. Verification Results
-
-| Check | Command | Result | Notes / Blockers |
+| Feature | Status | Evidence | Notes |
 |---|---|---|---|
-| Node.js & npm | `node -v; npm.cmd -v` | **Passed** | Node `v24.18.0`, npm `11.16.0` (note: `npm.ps1` blocked by PowerShell ExecutionPolicy; `npm.cmd` works) |
-| Server `node_modules` | `Test-Path server\node_modules` | **Missing** | Dependencies not installed; `npm install` not run per audit constraints |
-| Client `node_modules` | `Test-Path client\node_modules` | **Missing** | Dependencies not installed; `npm install` not run per audit constraints |
-| Server build | `cd server && npm.cmd run build` | **Blocked (Exit 1)** | `'tsc' is not recognized` due to missing `node_modules` |
-| Client build | `cd client && npm.cmd run build` | **Blocked (Exit 1)** | `'tsc' is not recognized` due to missing `node_modules` |
-| Lint / Tests | — | **Not applicable** | No `lint` or `test` scripts exist in `server/package.json` or `client/package.json` |
-| Live Runtime / MongoDB / Gemini | — | **Not executed** | No `node_modules`, no `.env` files present, and no live DB/API credentials |
+| Informal text input (10–15,000 chars) + example | **Implemented** | `DashboardPage.tsx`, `analysisSchemas.ts` | Text-only; no file upload |
+| Requirement extraction & classification | **Implemented** | `requirementAnalysisService.ts`, `RequirementAnalysisPage.tsx` | Read-only in UI after creation |
+| Evidence quote verification | **Implemented** | `verifyEvidenceQuote()` (`requirementAnalysisService.ts:121-135`) | Exact substring or ≥80% bag-of-words overlap |
+| Ambiguities, assumptions, contradictions | **Implemented** | `requirementAnalysisService.ts`, `Analysis.ts` | Contradictions merged into `ambiguityAnalysis` |
+| Deterministic dependency analysis | **Implemented** | `dependencyAnalysisService.ts` | Limited to 8 hardcoded keyword rules |
+| Clarification questions + soft-delete/restore | **Implemented** | `questionController.ts`, `ClarificationScopePage.tsx` | Inline edit, priority, resolved toggle, Active/Deleted tabs |
+| Two-column scope checklist | **Implemented** | `scopeController.ts`, `ClarificationScopePage.tsx` | Core vs. Optional; bulk select/clear; promote optional |
+| Editable project brief & `.md` export | **Implemented (Manual Sync)** | `ClarificationScopePage.tsx:73-116, 1072` | Requires manual "Regenerate Brief" + "Save Brief" |
+| History search, filter, sort, duplicate, delete | **Implemented** | `HistoryPage.tsx`, `analysisController.ts` | Cascade deletes questions, scope, share links |
+| Scoped, expiring, revocable share links | **Implemented** | `ShareModal.tsx`, `SharedBriefPage.tsx`, `shareController.ts` | Strictly read-only |
+| User settings & theme persistence | **Implemented** | `SettingsPage.tsx`, `settingsController.ts` | Name + `light`/`dark`/`system` theme |
 
 ---
 
-## 13. Key Repository File References
+## 5. Round 2 Limitations & Known Defects
 
-- **Server Entry & Config:** `server/src/server.ts`, `server/src/app.ts`, `server/src/config/env.ts`, `server/src/config/db.ts`
-- **AI & Dependency Services:** `server/src/services/ai/geminiClient.ts`, `requirementAnalysisService.ts`, `dependencyAnalysisService.ts`, `questionsAndScopeService.ts`, `types.ts`
-- **Controllers & Routes:** `server/src/controllers/analysisController.ts`, `authController.ts`, `questionController.ts`, `scopeController.ts`, `shareController.ts`, `settingsController.ts`
-- **Models & Schemas:** `server/src/models/Analysis.ts`, `ClarificationQuestion.ts`, `ScopeItem.ts`, `ShareLink.ts`, `User.ts`, `UserSettings.ts`, `server/src/schemas/analysisSchemas.ts`, `authSchemas.ts`
-- **Frontend Pages & Core:** `client/src/App.tsx`, `client/src/lib/api.ts`, `client/src/pages/LandingPage.tsx`, `DashboardPage.tsx`, `RequirementAnalysisPage.tsx`, `ClarificationScopePage.tsx`, `HistoryPage.tsx`, `SharedBriefPage.tsx`, `SettingsPage.tsx`, `AuthPages.tsx`
-- **Deployment & Docs:** `README.md`, `DEPLOYMENT.md`, `render.yaml`, `client/vercel.json`, `client/.env.production`, `server/.env.example`, `client/.env.example`
+1. **`server/.env.example` Mismatch:** Comments state leaving `GEMINI_API_KEY` blank activates a built-in mock analyzer, but `geminiClient.ts:12-20` throws `503 AI_NOT_CONFIGURED`.
+2. **Dead Legacy AI Modules:** `server/src/services/ai/clarificationService.ts` and `scopeSuggestionService.ts` are exported from `index.ts` but unused anywhere.
+3. **Unused Schema/Model Fields:** `updateScopeItemSchema` (`analysisSchemas.ts:68`) accepts `resolved: z.boolean().optional()` which does not exist on `ScopeItem`; `Analysis.summaryNotes` is stored/editable in API but not exposed in UI.
+4. **No Auth Rate Limiting:** `authRoutes.ts` has no rate limiter on `/login` or `/register` (unlike `/api/analyses`).
+5. **Dual Token Persistence Risk:** Returning JWT in JSON and storing it in `localStorage` (`briefready_token_fallback`) weakens XSS protection compared to pure HTTP-only cookies, though it was added as a cross-origin fallback.
+6. **Non-Transactional Multi-Document Writes:** `createAnalysis` and `deleteAnalysis` perform separate Mongoose calls without sessions/transactions; partial failures can leave orphaned child documents.
+7. **Unvalidated Requirement Array Patches:** `updateAnalysisSchema` (`analysisSchemas.ts:18-23`) uses `z.array(z.any())` for requirement arrays, lacking item-level validation.
+8. **95-Second Client Timeout:** `client/src/lib/api.ts:35` aborts requests after 95s; cold-starting Render + 2 sequential Gemini calls can approach this limit.
+9. **Brief Drift:** Changes to questions, scope, or requirements do not automatically update `analysis.finalBrief` or sync across `RequirementAnalysisPage` and `ClarificationScopePage`.
+
+---
+
+## 6. Round 3 Requirement-to-Code Mapping
+
+| Round 3 Requirement | Current Code Touchpoints | Required Changes |
+|---|---|---|
+| **1. Auto-sync/regenerate final brief** | `ClarificationScopePage.tsx` (`buildBriefMarkdown`, `handleSaveBrief`), `analysisController.ts`, `questionController.ts`, `scopeController.ts` | Extract deterministic brief builder on backend (and/or shared formatter); auto-regenerate `finalBrief` on requirement/question/scope mutations unless user has locked manual edits (track `briefManualOverride` or `lastAutoSyncedAt`). |
+| **2. Edit & reclassify individual requirements** | `RequirementAnalysisPage.tsx`, `analysisSchemas.ts` (`z.array(z.any())`), `analysisController.ts:updateAnalysis` | Replace `z.array(z.any())` with strict Zod item schemas; add UI inline edit + reclassification controls (e.g., Unclear ↔ Confirmed, Missing → Confirmed/Unclear) with re-verification of evidence. |
+| **3. Expand dependency analysis** | `server/src/services/ai/dependencyAnalysisService.ts` | Expand beyond 8 static regex rules to a **hybrid engine**: expanded deterministic rule catalog (15–20+ domain/integration/compliance/realtime/media/search/notification rules) + optional AI-assisted dependency enrichment in non-mock mode, clearly tagged with `ruleBasis`. |
+| **4. Setup & usable offline/mock mode** | `server/src/services/ai/geminiClient.ts`, `requirementAnalysisService.ts`, `questionsAndScopeService.ts`, `server/src/config/env.ts`, `server/.env.example` | Add `AI_MODE=auto|gemini|mock` (or automatic deterministic mock fallback when `GEMINI_API_KEY` is empty in `development`/`test`). Mock must produce realistic, input-aware `RequirementAnalysisResult` & `QuestionsAndScopeResult` passing all Zod schemas and `verifyEvidenceQuote()`. |
+| **5. Client-Ready Clarification Composer** | New service/controller/route + UI in `ClarificationScopePage.tsx` | Generate context-aware Email (subject + body) and Slack drafts from unresolved questions. Support editing before copy/send. Email sending is optional/deferred unless a free/approved provider is configured (none exists today). |
+| **6. Multi-Format Project Input (PDF, DOCX, TXT)** | `DashboardPage.tsx`, `analysisRoutes.ts`, `analysisController.ts`, new `documentParserService.ts` | Add `multer` (memory storage, strict size/MIME/magic-byte limits) + `pdf-parse` (or `pdfjs-dist`) + `mammoth` + UTF-8 `.txt` reader; extract text, normalize whitespace, enforce 15,000-char limit (or configurable cap), and feed into `createAnalysis`. |
+| **7. Interactive Shared Project Workspace** | New `ProjectMember`, `ProjectInvite`, `ProjectComment`, `ScopeProposal` / `DecisionLog` models; RBAC middleware; `Analysis` membership queries | Add invitation + account-based workspace membership (`OWNER`, `TEAM_MEMBER`, `CLIENT`), backend RBAC enforcement on every endpoint, clarification answers, comments, scope proposals/approvals, and decision tracking. Keep `/api/shared/:token` strictly separate and read-only. |
+
+*(Excluded/Deferred: Multilingual responses, BYOK Gemini keys, standalone image OCR, production DB migrations.)*
+
+---
+
+## 7. Frontend & Backend Architecture Gaps
+
+- **Frontend:**
+  - Monolithic page components: `ClarificationScopePage.tsx` is 1,255 lines and `RequirementAnalysisPage.tsx` is 614 lines; state, API calls, and Markdown generation are tightly coupled inside page components.
+  - No shared data-fetching cache or polling/sync layer (e.g., React Query or lightweight polling hook) for collaborative updates.
+  - No file-upload dropzone or progress/validation UX.
+- **Backend:**
+  - Ownership checks (`verifyAnalysisOwnership` / `getOwnedAnalysisOrThrow`) are duplicated across `analysisController.ts`, `questionController.ts`, and `scopeController.ts` and hardcode `analysis.userId === userId`. These must be centralized into a **Workspace Authorization Service/Middleware** supporting `OWNER | TEAM_MEMBER | CLIENT` capabilities.
+  - `inFlightAnalyses` is an in-memory `Set<string>` (single-instance only; fine for single Render dyno, not multi-instance).
+  - Rate limiter (`rateLimit.ts`) is in-memory and not applied to `/api/auth/*`.
+
+---
+
+## 8. Database & Data-Model Implications
+
+- **Current Collections (6):** `users`, `usersettings`, `analyses`, `clarificationquestions`, `scopeitems`, `sharelinks`.
+- **Schema Design Observations:**
+  - `Analysis` stores `confirmedRequirements`, `unclearRequirements`, `missingInformation`, `ambiguityAnalysis`, `assumptionAnalysis`, and `dependencyAnalysis` as `Schema.Types.Mixed` arrays. This makes item-level editing straightforward without extra joins, provided Zod validates item structure on `PATCH`.
+  - `ClarificationQuestion` and `ScopeItem` are separate collections indexed by `analysisId`.
+- **Round 3 Additions (Additive Only — No Production Migrations):**
+  - `Analysis`: add optional `briefManualOverride?: boolean`, `briefLastSyncedAt?: Date`, `inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT'`, `inputFileName?: string`.
+  - `ClarificationQuestion`: add optional `answer?: string`, `answeredBy?: ObjectId`, `answeredAt?: Date` for workspace collaboration.
+  - New collections: `ProjectMember`, `ProjectInvitation`, `ProjectComment`, `DecisionLog` (and optional `ScopeProposal` or status fields on `ScopeItem`).
+  - **Environment Separation:**
+    - **Local Dev:** Docker MongoDB (`mongodb://localhost:27017/briefready`).
+    - **CI:** Ephemeral `mongo:7` (or `mongo:8`) service container per GitHub Actions job.
+    - **Staging:** Separate MongoDB Atlas free M0 database/cluster (recommended over self-hosted Docker DB on Render because Render free/starter disks are ephemeral and Render has no built-in managed MongoDB).
+    - **Production:** Existing deployed Atlas database — strictly untouched.
+
+---
+
+## 9. Authentication, Authorization & Security Findings
+
+1. **Auth Cookies Cross-Origin:** `authController.ts:15-21` sets `sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax'` and `secure: env.NODE_ENV === 'production'`. This is required for Vercel (`*.vercel.app`) → Render (`*.onrender.com`) cross-site cookies, **provided** `NODE_ENV=production` and HTTPS are used.
+2. **`localStorage` Token Fallback:** `AuthContext.tsx:35` stores `briefready_token_fallback` in `localStorage`. In `NODE_ENV=production`, cookies work if `SameSite=None; Secure`; keeping `Bearer` fallback helps browsers that block third-party cookies (e.g., Safari ITP), but increases XSS blast radius. Document this tradeoff and ensure strict input sanitization/CSP.
+3. **Missing Auth Rate Limiting:** `/api/auth/login` and `/api/auth/register` have no brute-force rate limit. Add `authRateLimit` in Phase 1/2.
+4. **Secret Scan Result:** `git grep` across tracked files found **no** exposed API keys, `mongodb+srv://` credentials, or tokens (only a placeholder example URI in `DEPLOYMENT.md:6`).
+5. **JWT Expiry:** `JWT_EXPIRES_IN="never"` is the default in `.env.example` and `render.yaml`. For production/staging security, consider finite expiry (e.g. `7d`) with user approval, while keeping existing default behavior documented.
+
+---
+
+## 10. Testing Infrastructure & Baseline Results
+
+### Baseline Verification Results (Run December 11, 2026)
+| Check | Command | Outcome | Details |
+|---|---|---|---|
+| Node.js & npm | `node -v; npm.cmd -v` | **Passed** | Node `v24.18.0`, npm `11.16.0` |
+| Docker daemon | `docker --version; docker info` | **Blocked / Stopped** | CLI `29.9.3` installed; daemon pipe not running |
+| Secret scan | `git grep -n -E "..."` | **Passed** | No real secrets in tracked files |
+| Server build | `cd server && npm.cmd run build` | **Blocked (Exit 1)** | `'tsc' is not recognized` (`server/node_modules` missing) |
+| Client build | `cd client && npm.cmd run build` | **Blocked (Exit 1)** | `'tsc' is not recognized` (`client/node_modules` missing) |
+| Lint / Unit / E2E | — | **Not Configured** | No `lint` or `test` scripts in `client/` or `server/` |
+
+### Compatibility & Tooling Assessment (for Phase 1)
+- **Vitest:** Client uses `vite@7.3.8` (`client/package-lock.json`) and React `18.3.1`. Choose **Vitest 3.x/4.x** compatible with Vite 7 (verify peerDependencies at install time) for both `server/` and `client/`.
+- **React Testing Library & `user-event`:** Use `@testing-library/react` (`^16.x` for React 18), `@testing-library/jest-dom`, `@testing-library/user-event`, and `jsdom`.
+- **Supertest:** Compatible with Express `^4.21.2` (`supertest` + `@types/supertest`).
+- **Playwright:** `@playwright/test` works cleanly with Node 24 and Vite 7.
+- **GitHub Actions + MongoDB Service Container:** Standard `services: mongodb: image: mongo:7` on `ubuntu-latest` works out of the box for backend integration tests.
+
+---
+
+## 11. Gemini Mock / Offline-Mode Requirements
+
+- **Current State:** `geminiClient.ts` throws `503 AI_NOT_CONFIGURED` when `GEMINI_API_KEY` is empty.
+- **Required Design (Phase 2):**
+  - Add `AI_MODE` env var (`auto` | `gemini` | `mock`, default `auto`).
+  - In `mock` mode (or `auto` when `GEMINI_API_KEY` is empty in `development`/`test` — never silently mock in `production` unless `AI_MODE=mock` is explicitly set):
+    - `analyzeRequirements()` returns deterministic, input-derived `ConfirmedRequirement[]`, `UnclearRequirement[]`, `MissingInformationItem[]`, `AmbiguityItem[]` using verbatim substrings from `originalRequest` so `verifyEvidenceQuote()` passes.
+    - `generateQuestionsAndScope()` returns deterministic questions, core scope items, optional recommendations (`selected: false`), and a structured `finalBrief`.
+  - Add a response indicator/metadata (or server log) so developers and staging testers know when mock mode is active.
+
+---
+
+## 12. Upload & Document-Processing Recommendations (Phase 4)
+
+- **Supported Formats:** `.pdf`, `.docx`, `.txt`.
+- **Libraries:**
+  - `multer` (with `memoryStorage()`, avoiding temp-file leaks on Render's ephemeral filesystem).
+  - `pdf-parse` (or `pdfjs-dist`) for text-based PDFs.
+  - `mammoth` (`extractRawText`) for `.docx`.
+  - Native `Buffer.toString('utf8')` with BOM stripping for `.txt`.
+- **Security & Validation:**
+  - Max file size: **5 MB** per upload (well under Render limits and fast in memory).
+  - Validate both file extension, MIME type, and **magic bytes** (`%PDF-` for PDF, `PK\x03\x04` for DOCX, UTF-8 validity/null-byte rejection for TXT).
+  - Handle encrypted/corrupted/empty/scanned-image PDFs gracefully with clear `400`/`422` errors (no OCR in Round 3).
+  - Enforce extracted text length (min 10 chars, max 15,000 chars — truncate with warning or reject cleanly).
+
+---
+
+## 13. Shared Workspace Data Model & Permission Implications (Phase 5)
+
+### Permission Matrix Feasibility
+| Capability | Owner | Team Member | Client | Backend Enforcement |
+|---|---|---|---|---|
+| Invite / revoke members | Yes | No | No | `requireWorkspaceRole(['OWNER'])` |
+| Edit requirements | Yes | Yes | No | `requireWorkspaceRole(['OWNER', 'TEAM_MEMBER'])` |
+| Answer clarification questions | Yes | Yes | Yes | `requireWorkspaceRole(['OWNER', 'TEAM_MEMBER', 'CLIENT'])` |
+| Comment / discuss | Yes | Yes | Yes | `requireWorkspaceRole(['OWNER', 'TEAM_MEMBER', 'CLIENT'])` |
+| Propose scope changes | Yes | Yes | Yes | `requireWorkspaceRole(['OWNER', 'TEAM_MEMBER', 'CLIENT'])` |
+| Review / approve scope | Yes | No | Yes | `requireWorkspaceRole(['OWNER', 'CLIENT'])` |
+| Final project control (delete, status `READY`, brief lock) | Yes | No | No | `requireWorkspaceRole(['OWNER'])` |
+
+### Real-Time / Sync Architecture Recommendation
+- **Recommendation: Adaptive Short-Polling (10–15s interval when tab is visible) + Optimistic/Refetch-on-Focus.**
+- **Rationale:** Render's free/starter Web Services spin down on inactivity and have connection/proxy constraints; WebSockets add stateful connection management and reconnection complexity without clear necessity for asynchronous brief collaboration. Polling is stateless, works identically across Vercel + Render + CI, and can be upgraded to SSE later if needed.
+- **Preservation of Read-Only Share Links:** `/api/shared/:token` (`ShareLink` model + `SharedBriefPage.tsx`) remains 100% separate, unauthenticated, and read-only.
+
+---
+
+## 14. Email Provider Findings (Phase 3)
+
+- **Current State:** **No email provider or notification dependency exists** in `server/package.json` or `server/src/`.
+- **Recommendation:**
+  - Build the **Client-Ready Clarification Composer** with full **Email (Subject + Body) and Slack draft generation**, inline editing, and one-click **Copy** + **`mailto:`** fallback.
+  - Do **not** introduce a paid email provider or SMTP credentials in Round 3 unless the user explicitly approves a free-tier provider (e.g., Resend free tier or Nodemailer SMTP) in Phase 3.
+
+---
+
+## 15. Deployment & Preview/Staging Recommendations
+
+- **Current Config:**
+  - `render.yaml`: Web Service `briefready-api`, `rootDir: server`, `buildCommand: npm install && npm run build`, `startCommand: npm start`, `healthCheckPath: /api/health`.
+  - `client/vercel.json`: SPA rewrite `/(.*) -> /index.html`.
+  - `client/.env.production`: Hardcodes `VITE_API_URL=https://briefready-1-qfpi.onrender.com` (and `api.ts:21` also hardcodes it as fallback!).
+- **Key Findings & Recommendations:**
+  1. **Vercel Previews vs. Render Staging:** Route all Vercel preview deployments to **one dedicated Render staging backend** (`briefready-api-staging`) by setting `VITE_API_URL` for the **Preview** environment in Vercel (and removing/overriding the hardcoded production URL in `.env.production` for previews).
+  2. **CORS for Preview URLs:** `app.ts` currently uses exact string matching on `CLIENT_URL`. Add an optional `CLIENT_URL_PATTERN` (or preview-origin allowlist suffix, e.g., `^https://briefready-.*-kavish.*\.vercel\.app$`) in staging so dynamic Vercel preview URLs are not blocked by CORS.
+  3. **Cross-Environment Auth:** Keep staging and production on separate domains with separate `JWT_SECRET` values so cookies never collide.
+  4. **Staging Deployment Trigger:** Recommend manual or `kavish`-branch auto-deploy on Render staging, completely separate from production (`main`).
+  5. **Staging Verification:** Automated smoke checks (`/api/health`, auth, mock/staging analysis) after preview readiness + manual multi-user workspace checklist.
+
+---
+
+## 16. CI/CD & Branch Protection Recommendations
+
+- **Current State:** No `.github/workflows/` directory exists.
+- **Recommended GitHub Actions Workflows (Phase 1):**
+  - **`ci.yml` (runs on push to `kavish` and PRs to `main`):**
+    1. `server`: `npm ci`, lint, `tsc --noEmit` / `npm run build`, unit + Supertest integration tests against `mongo:7` service container (`AI_MODE=mock`).
+    2. `client`: `npm ci`, lint, `tsc -b`, unit/component tests (Vitest + RTL), `npm run build`.
+    3. `e2e` (smoke on `kavish` push; full Playwright suite on PR to `main`): starts MongoDB service + backend (`AI_MODE=mock`) + frontend preview and runs Playwright.
+  - **No Auto-Deploy from CI:** CI is verification-only.
+- **Recommended Branch Protection (`main` on `upstream`):** Require PR + passing `ci.yml` status checks before merge.
+
+---
+
+## 17. Environment-Variable Inventory (Names & Descriptions Only)
+
+### Server (`server/.env.example`)
+| Variable | Required | Description |
+|---|---|---|
+| `PORT` | No (default `5500`) | HTTP listen port |
+| `MONGODB_URI` | Yes | MongoDB connection string (local Docker, CI container, or Atlas) |
+| `JWT_SECRET` | Yes (min 8 chars) | Secret key for signing/verifying JWTs |
+| `JWT_EXPIRES_IN` | No (default `never`) | Token lifetime (e.g., `7d` or `never`) |
+| `CLIENT_URL` | No | Comma-separated allowed CORS origins |
+| `NODE_ENV` | No (default `development`) | `development`, `production`, or `test` |
+| `GEMINI_API_KEY` | Conditional | Google Gemini API key (required only when `AI_MODE=gemini`, or `auto` in production) |
+| `GEMINI_MODEL` | No (default `gemini-3.5-flash-lite`) | Gemini model ID |
+| `AI_MODE` *(Proposed R3)* | No (default `auto`) | `auto` \| `gemini` \| `mock` for offline/CI execution |
+| `CLIENT_URL_PATTERN` *(Proposed R3)* | No | Optional regex for Vercel preview CORS origins in staging |
+
+### Client (`client/.env.example`)
+| Variable | Required | Description |
+|---|---|---|
+| `VITE_API_URL` | Conditional | Backend base URL without trailing `/api` (empty uses Vite `/api` proxy in dev) |
+
+---
+
+## 18. Risks, Dependencies, Blockers & Unresolved Decisions
+
+1. **Blocker (Local Env):** `node_modules` not installed and Docker Desktop daemon not running locally — must be started/installed in Phase 1 before running local tests.
+2. **Risk (Vercel `.env.production` Override):** `client/.env.production` currently points to production Render (`https://briefready-1-qfpi.onrender.com`). Vercel preview builds (`vite build`) read `.env.production` unless overridden by Vercel Preview env vars, which could accidentally send preview traffic to production!
+3. **Risk (Vite 7 + Vitest Compatibility):** `client/package-lock.json` uses `vite@7.3.8`; test dependencies must be chosen to match Vite 7.
+4. **Risk (Non-Transactional Saves):** Partial failures in `createAnalysis` / `deleteAnalysis` can leave orphaned records.
+5. **Risk (Unauthenticated Read-Only vs. Authenticated Workspace Confusion):** Clear UI separation needed between `/shared/:token` and `/workspaces/:id` (or `/analyses/:id`).
+
+---
+
+## 19. Recommended Phased Implementation Sequence
+
+| Phase | Scope | Dependencies | Key Acceptance Criteria |
+|---|---|---|---|
+| **Phase 0 (Current)** | Repository audit & Round 3 plan | None | `docs/IMPLEMENTATION_AUDIT.md` updated & committed on `kavish`. |
+| **Phase 1** | Testing & Reliability Foundation: install deps, ESLint, Vitest (client & server), RTL, Supertest, Playwright, GitHub Actions CI + MongoDB container, local Docker Compose for MongoDB, auth rate limiting | Phase 0 approval | `npm test`, `npm run lint`, `npm run build` pass locally and in GitHub Actions with `mongo:7` and no live Gemini calls. |
+| **Phase 2** | 4 Existing Improvements: (1) `AI_MODE=mock` + updated `.env.example`, (2) requirement inline edit/reclassify + strict Zod schemas, (3) auto-sync/regenerate `finalBrief`, (4) expanded hybrid dependency engine | Phase 1 | App runs end-to-end offline in mock mode; requirement edits update brief & pass unit/integration/E2E tests. |
+| **Phase 3** | Client-Ready Clarification Composer: Email & Slack draft generator from unresolved questions, editable preview, copy & `mailto:` | Phase 2 | Drafts generated accurately from unresolved questions; editable & copyable; covered by unit + E2E tests. |
+| **Phase 4** | Multi-Format Project Input: PDF, DOCX, TXT upload (`multer`, `pdf-parse`, `mammoth`), magic-byte/size validation, memory cleanup | Phase 2 | Valid PDF/DOCX/TXT files extract text into analysis; malformed/oversized files rejected cleanly with 4xx errors. |
+| **Phase 5** | Interactive Shared Project Workspace: Invitations, `OWNER`/`TEAM_MEMBER`/`CLIENT` RBAC middleware, clarification answers, comments, scope proposals/approvals, decision log, polling sync | Phases 1–4 | Backend enforces all role permissions (verified by Supertest); read-only `/shared/:token` remains untouched and functional. |
+| **Phase 6** | Full Regression, Security Review, Docs & Staging Readiness: Full Playwright E2E, security audit, staging verification checklist, PR prep | Phase 5 | All CI checks green; staging verified via hybrid smoke + manual checklist; ready for PR to `upstream/main`. |
+
+---
+
+## 20. Explicit Decisions Requiring User Approval
+
+1. **Staging Database Choice:** Approve creating a **separate MongoDB Atlas free M0 database** for staging (recommended over Docker-on-Render due to persistence and Render compatibility).
+2. **Vercel & Render Staging Setup:** Approve configuring a dedicated **Render staging service** (`briefready-api-staging`) and setting **Vercel Preview `VITE_API_URL`** to point to staging (preventing previews from hitting production).
+3. **Email Sending Scope (Phase 3):** Confirm whether **Copy + `mailto:`** is sufficient for Email drafts in Round 3, or if you want to configure a free-tier email provider (e.g., Resend) in Render staging.
+4. **JWT Expiration Policy:** Confirm whether to keep `JWT_EXPIRES_IN="never"` or switch staging/production to a finite lifetime (e.g., `7d`).
+5. **Phase 1 Authorization:** Approve proceeding to **Phase 1** (installing `node_modules`, adding Vitest/RTL/Supertest/Playwright/ESLint, creating `docker-compose.yml` for local MongoDB, and adding `.github/workflows/ci.yml`).
+
+
+---
+
+## 21. Phase 1 Completion & Verification
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commits only; nothing pushed to `origin` or `upstream`)
+
+### Implemented Changes
+1. **Dependencies & Tooling:** Installed `server/` and `client/` lockfile dependencies; added ESLint 9 flat configs (`server/eslint.config.mjs`, `client/eslint.config.mjs`), `lint`, and `typecheck` scripts.
+2. **Local MongoDB Compose:** Added `docker-compose.yml` pinned to `mongo:8.0`, bound to `127.0.0.1:27017`, with named volume `briefready_mongo_data` and `mongosh` healthcheck.
+3. **Automated Tests:**
+   - **Backend:** Vitest + Supertest (`server/tests/unit/`, `server/tests/integration/`) with fail-closed `assertSafeTestDatabaseUri()` guard (`server/tests/helpers/testDb.ts`) and test-only Gemini mock.
+   - **Frontend:** Vitest + React Testing Library + `user-event` (`client/src/__tests__/`) covering loading/empty states, validation, duplicate-submit guard, question/scope/brief editing, and share links.
+   - **Playwright:** `client/playwright.config.ts`, `client/e2e/smoke.spec.ts`, and `client/e2e/full.spec.ts` using `NODE_ENV=test` + `TEST_GEMINI_MOCK=true`.
+4. **Auth Reliability & Security:** Added `express-rate-limit` on `/api/auth/login` and `/api/auth/register`, bounded `trust proxy` via `TRUST_PROXY_HOPS` (default `1`), updated `JWT_EXPIRES_IN` default to `7d` with consistent cookie `maxAge` (`parseJwtExpiryMs`), and added `CLIENT_URL_PATTERN` for staging preview CORS. Production Render settings remain untouched.
+5. **GitHub Actions CI:** Added `.github/workflows/ci.yml` (push to `kavish`, PR to `main`, `workflow_dispatch`) with `mongo:8.0` service container, read-only `GITHUB_TOKEN`, and no deployment steps.
+
+### Phase 1 Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server`: `npm.cmd run lint` | **Passed** | 0 errors |
+| `server`: `npm.cmd run typecheck` | **Passed** | 0 errors |
+| `server`: `npm.cmd test` (unit) | **Passed** | 5 files, 17 tests passed |
+| `server`: `npm.cmd run build` | **Passed** | `tsc` clean |
+| `client`: `npm.cmd run lint` | **Passed** | 0 errors, 4 pre-existing `react-refresh` hook warnings |
+| `client`: `npm.cmd run typecheck` | **Passed** | `tsc -b` clean |
+| `client`: `npm.cmd test` (unit/component) | **Passed** | 4 files, 5 tests passed |
+| `client`: `npm.cmd run build` | **Passed** | `vite build` clean |
+| `server`: `test:integration` & `docker compose` | **Blocked locally** | Docker Desktop daemon not running (`//./pipe/dockerDesktopLinuxEngine` unavailable); runs in CI `mongo:8.0` container |
+| Playwright E2E (`smoke.spec.ts`, `full.spec.ts`) | **Discovered (`--list` passed); execution blocked locally** | Requires running MongoDB daemon + Chromium install (`npx playwright install chromium`); configured to run in CI |
+| Atlas / Render / Vercel Staging Dashboards | **Awaiting user action** | Requires user dashboard login & personal secret entry |
+
+
+---
+
+## 22. Phase 1.1 — Final Verification & Security Review
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commits only; nothing pushed to `origin` or `upstream`)
+
+### Local Verification Summary
+| Check | Result | Notes |
+|---|---|---|
+| `server`: `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server`: `npm.cmd test` (unit) | **Passed** | 6 files, 21 tests passed (includes new `corsAndCookies.test.ts`) |
+| `server`: `test:integration` (`mongo:8.0`) | **Passed** | 1 file, 3 tests passed against `mongodb://127.0.0.1:27017/briefready_test` |
+| `client`: `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client`: `npm.cmd test` (unit/RTL) | **Passed** | 4 files, 5 tests passed |
+| Playwright `smoke.spec.ts` (`1.50.0`, Chromium) | **Passed** | 1/1 passed against local backend (`TEST_GEMINI_MOCK=true`) + Docker `mongo:8.0` |
+| Playwright `full.spec.ts` (`1.50.0`, Chromium) | **Passed** | 2/2 passed (smoke + full) after fixing strict-mode locators, waiting for share-link revocation confirmation, and closing `ShareModal` before signing out |
+
+### Security Review Findings
+1. **Bearer-Token Fallback (`briefready_token_fallback`) — Severity: Medium:**
+   - Stored in `localStorage` (`client/src/contexts/AuthContext.tsx:35`), read by `client/src/lib/api.ts:25` and `client/src/contexts/ThemeContext.tsx:58`.
+   - Accessible to JavaScript: any XSS vulnerability could exfiltrate the `7d` JWT from `localStorage` (note: HTTP-only cookies prevent direct token exfiltration via `document.cookie`, though XSS can still perform same-origin authenticated actions).
+   - **Precedence (`server/src/middleware/auth.ts:20-25`):** `req.cookies.briefready_token` takes precedence over `Authorization: Bearer`.
+   - **Cleanup:** `AuthContext.tsx` removes `briefready_token_fallback` on `logout()` and when `/auth/me` fails on refresh.
+   - **Recommendation:** Retain temporarily for cross-site Vercel Preview ↔ Render staging compatibility; evaluate migrating to a same-site proxy/custom domain or removing `localStorage` token persistence in a future auth hardening pass.
+2. **CORS & Cookie Configuration — Verified Locally:**
+   - `CLIENT_URL` exact matching and `CLIENT_URL_PATTERN` regex verified in `server/tests/unit/corsAndCookies.test.ts` (allows exact/matching origins with `Access-Control-Allow-Credentials: true`, responds `204` to `OPTIONS`, never returns `*`, rejects arbitrary/spoofed Vercel origins with no `Access-Control-Allow-Origin` header).
+   - Logout clears `briefready_token` with matching `HttpOnly`, `Path=/`, and `SameSite` attributes.
+   - *Staging-only note:* `SameSite=None; Secure` and cross-browser third-party cookie behavior (e.g., Safari ITP) require live browser verification after staging is deployed.
+   - *Minor hygiene note:* Disallowed CORS origins currently pass `new Error('Not allowed by CORS')` to Express's generic error handler, returning `500` and logging a stack trace (still safely omits CORS headers).
+3. **CI Workflow (`.github/workflows/ci.yml`):**
+   - Verified triggers (`push: kavish`, `pull_request: main`, `workflow_dispatch`), read-only `GITHUB_TOKEN`, isolated `mongo:8.0` service container, `TEST_GEMINI_MOCK=true`, concurrency cancellation, no `pull_request_target`, no secrets, and no auto-deploy.
+   - Hosted GitHub Actions execution remains unverified until the user pushes `kavish`.
+
+
+---
+
+## 23. Phase 2.1 — Automatic Final Brief Synchronization
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Architecture & Implementation
+- **Reusable Sync Service:** Added `server/src/services/briefSyncService.ts` (`buildCanonicalBriefMarkdown`, `computeBriefSourceHash`, `loadBriefSnapshot`, `synchronizeBriefForAnalysis`, `trySyncBriefAfterMutation`).
+- **Additive Analysis Metadata (`server/src/models/Analysis.ts`):** Added optional fields `briefSourceVersion`, `briefSyncedVersion`, `briefSourceHash`, `briefManualOverride`, `briefLastSyncedAt`, `briefSyncStatus` (`SYNCED | OUT_OF_DATE | MANUAL_OVERRIDE | FAILED`), and `briefLastError`. Existing documents without these fields remain supported.
+- **Trigger Points:**
+  - `questionController.ts`: create, update, soft-delete, restore, permanent delete.
+  - `scopeController.ts`: create, update, bulk update, delete.
+  - `analysisController.ts`: `createAnalysis` initializes sync metadata; `updateAnalysis` marks manual overrides when `finalBrief` is saved directly, and automatically invokes `trySyncBriefAfterMutation` when source fields (including requirements for Phase 2.2) change without `finalBrief`.
+  - New endpoint: `POST /api/analyses/:id/brief/sync` (`briefController.ts`, `{ force?: boolean }`, ownership-enforced).
+- **Concurrency, Deduplication & Failure Safety:**
+  - SHA-256 `briefSourceHash` skips regeneration when source data is unchanged.
+  - Atomic `briefSourceVersion` bump + conditional `briefSyncedVersion <= targetVersion` write prevents older concurrent runs from overwriting newer briefs.
+  - `trySyncBriefAfterMutation` isolates failures so persisted question/scope edits and previous `finalBrief` are never lost.
+- **Manual Brief Protection & UX (`client/src/pages/ClarificationScopePage.tsx`):**
+  - Saving manual edits sets `briefManualOverride: true`; subsequent source edits preserve the manual text and display **Manual edits preserved** with an explicit **Replace with Latest** action (`force: true`).
+  - Debounced refresh (`150ms`) with sequence ref (`syncSeqRef`) batches rapid edits and prevents stale responses from overwriting newer UI state.
+  - Clear status badges: **Synchronizing brief…**, **Brief up to date**, **Manual edits preserved**, **Sync failed** (with **Retry Sync**).
+- **Integration Test Safety Fix:** Set `fileParallelism: false` in `server/vitest.config.ts` so multiple integration test files do not race on the shared `briefready_test` database.
+
+### Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests (`npm.cmd test`) | **Passed** | 7 files, 23 tests (includes `briefSync.test.ts`) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 2 files, 7 tests (includes `briefSync.integration.test.ts`) |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`npm.cmd test`) | **Passed** | 4 files, 6 tests |
+| Playwright `smoke.spec.ts` + `full.spec.ts` | **Passed** | Auto-sync verified on question resolve + full page reload |
+
+
+---
+
+## 24. Phase 2.2 — Individual Requirement Editing & Reclassification
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Requirement Data Structure Verified
+- `CONFIRMED` (`confirmedRequirements[]`): `id`, `title`, `description`, `evidence`, `evidenceVerified?`, `category`, `status: 'CONFIRMED'`
+- `UNCLEAR` (`unclearRequirements[]`): `id`, `title`, `originalWording`, `evidenceVerified?`, `whyUnclear`, `ambiguityCategory`, `unresolvedDetails[]`, `potentialAssumptions[]`
+- `MISSING` (`missingInformation[]`): `id`, `decision`, `whyItMatters`, `potentialImpact`, `relevantContext`, `priority` (`HIGH | MEDIUM | LOW`)
+
+### Backend & Frontend Implementation
+- **Strict Zod Validation (`server/src/schemas/analysisSchemas.ts`):** Replaced all `z.array(z.any())` fields in `updateAnalysisSchema` with strict object schemas (`confirmedRequirementSchema`, `unclearRequirementSchema`, `missingInformationItemSchema`, `ambiguityItemSchema`, `dependencyImpactItemSchema`) and added `updateSingleRequirementSchema`.
+- **API Endpoint (`PATCH /api/analyses/:id/requirements/:reqId`):** Added `updateRequirement` (`server/src/controllers/analysisController.ts`) supporting independent text edits and reclassification across `CONFIRMED`, `UNCLEAR`, and `MISSING`. Preserves source quotes and metadata, re-verifies evidence via `verifyEvidenceQuote()` when moving into `CONFIRMED`/`UNCLEAR`, enforces ownership (`403`), calls `markModified()`, and invokes `trySyncBriefAfterMutation()` from Phase 2.1.
+- **Frontend UI (`client/src/pages/RequirementAnalysisPage.tsx`):** Added inline Edit button on every Confirmed, Unclear, and Missing card with editable title, description/rationale, classification selector, priority selector (for `MISSING`), unsaved-changes badge, validation & API error preservation, duplicate-submit guard (`savingReqRef`), and brief sync status badge.
+
+### Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests | **Passed** | 8 files, 26 tests (incl. `requirementSchemas.test.ts`) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 3 files, 10 tests (incl. `requirementEdit.integration.test.ts`) |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests | **Passed** | 5 files, 8 tests (incl. `RequirementAnalysisPage.test.tsx`) |
+| Playwright `full.spec.ts` | **Passed** | 1/1 (`21.6s`) — edit requirement → reload → verify synced final brief |
+
+
+---
+
+## 25. Phase 2.3 — Expanded Dependency Analysis Engine
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Architecture & Categories
+- **Declarative Rule Registry (`server/src/services/ai/dependencyRules.ts`):** Extracted rules from hardcoded `if` blocks into an extensible `DEPENDENCY_RULES` array (`18` total rules):
+  - **Preserved 8 original IDs:** `dep-payment-provider`, `dep-auth-method`, `dep-user-roles`, `dep-supported-devices`, `dep-deployment-platform`, `dep-data-retention`, `dep-catalog-variants`, `dep-timeline-mvp`.
+  - **Added 10 general-purpose categories:** `dep-notifications-comms`, `dep-file-media-storage`, `dep-search-filtering`, `dep-realtime-sync`, `dep-third-party-integrations`, `dep-security-compliance`, `dep-performance-scale`, `dep-accessibility-i18n`, `dep-reporting-analytics`, `dep-testing-operations`.
+- **Adding a Future Rule:** Append a `DependencyRule` object with a unique `id`, non-backtracking word-boundary `pattern`, optional `missingDecisionPattern`, `relatedRuleIds`, and add unit tests in `server/tests/unit/dependencyAnalysis.test.ts`.
+- **False-Positive Controls & Explainability (`server/src/services/ai/dependencyAnalysisService.ts`):**
+  - Clause-level negation guard suppresses negated-only matches (e.g., *"no payment integration needed"*).
+  - Conditional/optional detector marks tentative matches as `CONDITIONAL` instead of `EXPLICIT` / `INFERRED`.
+  - Only verified `CONFIRMED` requirements (`evidenceVerified !== false`) produce `EXPLICIT` certainty; user-reclassified items without verified quotes remain `INFERRED`.
+  - Deduplication via `Map<string, DependencyImpactItem>` and cross-category `relatedDependencies[]` linking only when both rules match.
+  - Zero additional Gemini API calls.
+- **Backward Compatibility:** All new fields (`category`, `sourceRequirements`, `certainty`, `relatedDependencies`) are optional in TypeScript types, Zod schemas, and `RequirementAnalysisPage.tsx`. Older saved dependency results render unchanged.
+
+### Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests | **Passed** | 8 files (incl. expanded `dependencyAnalysis.test.ts`) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 3 files, 10 tests (`11.75s`) |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 5 files, 9 tests (initial parallel fork pool timed out on Windows; passed cleanly sequentially) |
+
+
+---
+
+## 26. Phase 2.4 — Offline Mock AI Provider & Setup Improvements
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Architecture & Configuration
+- **Explicit Provider Selection (`server/src/config/env.ts`):** Added `AI_PROVIDER` (`'gemini' | 'mock'`, default `'gemini'`). Invalid values fail startup via Zod. `NODE_ENV=production` with `AI_PROVIDER=mock` is explicitly rejected via `superRefine`.
+- **Provider Routing (`server/src/services/ai/geminiClient.ts`):** Added `getActiveAiProvider()`. Routes to `mockProvider.ts` only when `AI_PROVIDER=mock` or `NODE_ENV=test && TEST_GEMINI_MOCK=true`. Gemini mode never silently falls back to mock on missing key (`503 AI_NOT_CONFIGURED`) or upstream errors.
+- **Deterministic Input-Aware Mock (`server/src/services/ai/mockProvider.ts`):** Replaced the hardcoded `testMock.ts` with a deterministic provider that extracts verbatim evidence quotes from `<CLIENT_REQUEST>`, detects domain features/subjective wording, and generates schema-valid requirements, questions, core/optional scope (`selected: false`), and `finalBrief`. Zero Gemini SDK or network calls.
+- **UI Mode Visibility:** `GET /api/health` exposes `aiProvider` (`'gemini' | 'mock'`, no secrets). `Analysis` persists optional `aiProvider` on creation. Subtle **Demo Mode · Mock AI** badges appear on `DashboardPage`, `RequirementAnalysisPage`, and `ClarificationScopePage` only in mock mode.
+- **Setup Docs:** Updated `server/.env.example` (sets `AI_PROVIDER="mock"` for frictionless local setup) and `README.md` (documents local mock, test-only mock, live Gemini, and production/staging guardrails).
+
+### Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests | **Passed** | 9 files (incl. `aiProvider.test.ts` validating env guardrails, `503` missing key, mock output & `verifyEvidenceQuote`) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 3 files, 10 tests |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 5 files, 10 tests (incl. Demo Mode badge toggle) |
+| Playwright E2E (`AI_PROVIDER=mock`, no `GEMINI_API_KEY`) | **Passed** | Verified full end-to-end offline workflow without Gemini key |
+
+
+---
+
+## 27. Phase 3 — Client-Ready Clarification Composer
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Architecture & Implementation
+- **Provider-Abstracted Service (`server/src/services/ai/composerService.ts`):** Uses the existing `generateStructuredJson()` boundary (zero direct SDK calls in controllers). Validates outputs with strict Zod schemas (`emailDraftSchema`, `slackDraftSchema`). Supports both live Gemini and deterministic offline `mockProvider.ts` (`<CLARIFICATION_COMPOSER>`).
+- **API Endpoint (`POST /api/analyses/:id/clarifications/compose`):** Added `composeClarification` (`server/src/controllers/composerController.ts`) and `composeClarificationSchema`. Enforces auth, ownership (`403`), valid ObjectIds (`400`), and strictly rejects deleted or already-resolved question IDs (`400`). No new DB collection (ephemeral client-side editing).
+- **Frontend UI:** Added `client/src/components/common/ClarificationComposerModal.tsx` and `client/src/lib/mailto.ts`, wired via **Compose Message** in `ClarificationScopePage.tsx`.
+  - Independent per-channel draft state (`EMAIL` / `SLACK`).
+  - Overwrite confirmation when regenerating an edited draft.
+  - Duplicate-submit guard (`generatingRef`) and empty state when no unresolved questions exist.
+  - **Email:** editable Subject + Body, **Copy Email** (`Subject: ...\n\n<body>`), optional recipient input (blank by default), encoded `mailto:` link with length guard (`1900` chars). Never claims email was sent.
+  - **Slack:** editable message + **Copy Slack Message**. No Slack OAuth/API sending.
+  - **Mode Visibility:** Shows **Demo Mode · Mock AI** badge when generated in mock mode.
+
+### Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests | **Passed** | 10 files (incl. `composer.test.ts`) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 4 files (incl. `composer.integration.test.ts`) |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 6 files (incl. `ClarificationComposer.test.tsx`) |
+| Playwright E2E (`AI_PROVIDER=mock`, no key) | **Passed** | Smoke + full E2E incl. Composer Email & Slack generation |
+
+
+---
+
+## 28. Phase 4 — Multi-Format Project Input (PDF, DOCX, TXT)
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Architecture & Dependencies
+- **Added Server Dependencies:** `multer@^2.0.0` (patched 2.x memory storage, MIT), `pdf-parse@^1.1.1` (MIT), `mammoth@^1.8.0` (BSD-2-Clause), plus `@types/multer@^2.0.0` and `@types/pdf-parse@^1.1.4`.
+- **Extraction Service (`server/src/services/documentParserService.ts`):**
+  - Supports `.pdf`, `.docx`, and `.txt` only (rejects `.doc`, `.docm`, `.rtf`, images).
+  - Layered validation: extension allowlist → MIME check → magic-byte/content inspection (`%PDF-`, `PK\x03\x04`, fatal UTF-8 decode + null-byte rejection + BOM stripping).
+  - Limits: **5 MB** max upload size, **10–15,000** extracted characters, **15s** extraction timeout.
+  - Preserves PDF page markers (`--- Page N ---`), detects encrypted/password-protected PDFs (`422 PDF_ENCRYPTED`), and rejects scanned/image-only PDFs (`422 PDF_NO_EXTRACTABLE_TEXT` — OCR not supported).
+  - Sanitizes filenames (`sanitizeFileName`), processes in memory with zero permanent binary storage (no GridFS, no object storage, no temp upload directory), and never logs document contents.
+- **Shared Analysis Pipeline (`POST /api/analyses/upload`):**
+  - Protected by `requireAuth`, `aiAnalysisRateLimit`, and `handleSingleDocumentUpload` (`server/src/middleware/upload.ts`).
+  - Refactored `analysisController.ts` to share `runAndPersistAnalysis()` between manual text (`POST /api/analyses`) and document upload (`POST /api/analyses/upload`).
+  - Persists optional `inputSourceType` (`TEXT | PDF | DOCX | TXT`) and `inputFileName` on `Analysis`.
+- **Frontend UI:** Added `api.postForm()` (`client/src/lib/api.ts`), PDF/DOCX/TXT upload selector with file metadata, remove/replace controls, client-side validation, and duplicate-submit guard in `DashboardPage.tsx`, plus a subtle source badge on `RequirementAnalysisPage.tsx`.
+
+### Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests | **Passed** | 11 files (incl. `documentParser.test.ts`) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 5 files (incl. `upload.integration.test.ts`) |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 6 files, 14 tests |
+| Playwright `upload.spec.ts` (`AI_PROVIDER=mock`) | **Passed** | Verified TXT upload → source badge → reload persistence |
+
+
+---
+
+## 29. Phase 4.1 — Document Parser Security and Successful Extraction Verification
+
+**Completed Date:** December 12, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### Dependency Verification & Upgrades (`server/`)
+- **Resolved Versions Before Upgrade:** `multer@2.0.0`, `mammoth@1.8.0`, `pdf-parse@1.1.1` (transitive `jszip@3.10.2`, `bluebird@3.4.7`).
+- **Upgraded Packages:** `npm.cmd install multer@^2.5.0 mammoth@^1.12.3` -> resolved **`multer@2.5.0`** (fixes CVE-2026-113872 / 2.x advisories), **`mammoth@1.12.3`** (fixes ReDoS / earlier traversal advisories), **`pdf-parse@1.1.1`** (retained).
+- **`npm audit` Results:**
+  - Total vulnerabilities reduced from **16** (`2 low, 10 moderate, 2 high, 2 critical`) to **14** (`2 low, 9 moderate, 1 high, 2 critical`).
+  - `npm audit --omit=dev`: **3** remaining production advisories (`mongodb` critical, `mongoose` critical -> `mongoose@9.13.4` semver-major; `zod` high -> `zod@4.6.7` semver-major) and **0** advisories in `multer`, `mammoth`, `pdf-parse`, or their transitive dependencies. Semver-major `mongoose` and `zod` upgrades are deferred outside Phase 4.1.
+- **`pdf-parse@1.1.1` Deep Import & Buffer Handling:** `pdf-parse/lib/pdf-parse.js` remains necessary because `pdf-parse/index.js` executes a `!module.parent` self-test attempting to read `./test/data/05-versions-space.pdf`. `extractPdfText()` now passes `new Uint8Array(buffer)` so bundled `pdf.js v1.10.100` never reads from Node's shared `Buffer` pool or Vitest `Buffer` shims.
+
+### Archive & Resource-Exhaustion Safeguards (`server/src/services/documentParserService.ts`)
+- Added `inspectDocxArchiveLimits(buffer)` to inspect ZIP End-of-Central-Directory (`PK\x05\x06`) and Central Directory (`PK\x01\x02`) headers **before** `mammoth.extractRawText()` decompresses entries:
+  - `MAX_DOCX_ENTRIES = 250`
+  - `MAX_DOCX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024` (20 MB)
+  - `MAX_DOCX_COMPRESSION_RATIO = 100` (enforced when compressed size > 1 KB)
+  - Verifies `word/document.xml` is present.
+- **Remaining Limitation:** `withTimeout()` (`Promise.race`, `15s`) guards async promises but cannot preempt synchronous CPU-bound parsing on the single Node.js event loop. Protection relies on the `5 MB` Multer memory cap, `inspectDocxArchiveLimits`, and `10–15,000` character extracted-text bounds; worker-thread isolation remains a future option if untrusted high-complexity PDFs require preemption.
+
+### Synthetic Fixtures & Verification Results
+- Added programmatic generators in `server/tests/helpers/syntheticDocuments.ts` (`buildSyntheticPdf`, `buildSyntheticDocx`).
+- Verified single-page and multi-page PDF extraction (page markers `--- Page N ---` and ordering), multi-paragraph Unicode DOCX extraction, ZIP-bomb rejection, and full HTTP `POST /api/analyses/upload` integration for PDF, DOCX, and TXT (persisted `inputSourceType`, `inputFileName`, `evidenceVerified: true`, `briefSyncStatus: 'SYNCED'`, no retained binary data, no partial records on invalid files).
+
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests | **Passed** | 11 files, 43 tests (`documentParser.test.ts`: 7/7) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 5 files, 16 tests (`upload.integration.test.ts`: 4/4) |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false`) | **Passed** | 6 files, 14 tests |
+| Playwright `e2e/upload.spec.ts` (`AI_PROVIDER=mock`) | **Passed** | 1 passed (22.0s) |
+
+
+---
+
+## 30. Phase 4.2A — Existing AI Architecture and ASI:One Provider Evaluation Audit
+
+**Completed Date:** December 13, 2026  
+**Branch:** `kavish` (audit & planning only; zero live API calls, zero credits consumed, nothing pushed)
+
+### 30.1 Current AI Architecture and Provider Flow
+- **Configuration (`server/src/config/env.ts`):**
+  - `AI_PROVIDER` is `z.enum(['gemini', 'mock']).default('gemini')`.
+  - `superRefine` rejects `NODE_ENV === 'production' && AI_PROVIDER === 'mock'` at startup.
+  - `GEMINI_API_KEY` defaults to `''` and `GEMINI_MODEL` defaults to `'gemini-3.5-flash-lite'`.
+- **Provider Dispatch (`server/src/services/ai/geminiClient.ts`):**
+  - `getActiveAiProvider(): 'gemini' | 'mock'` returns `'mock'` only when `env.AI_PROVIDER === 'mock'` or (`env.NODE_ENV === 'test'` and `process.env.TEST_GEMINI_MOCK === 'true'`). It never silently falls back to mock when Gemini fails or is unconfigured.
+  - `generateStructuredJson<T>({ systemInstruction, userPrompt, temperature })` is the **sole LLM gateway** across the entire backend.
+  - Health endpoint (`GET /api/health` in `server/src/app.ts`) and persisted `Analysis.aiProvider` (`'gemini' | 'mock'` in `server/src/models/Analysis.ts`) expose the active provider.
+
+### 30.2 Complete AI-Powered vs. Deterministic Workflow Inventory
+
+**LLM-Backed Workflows (all route through `generateStructuredJson`):**
+1. **Requirement Extraction & Classification (`analyzeRequirements`)**
+   - **Entry points:** `POST /api/analyses`, `POST /api/analyses/upload` → `analysisController.runAndPersistAnalysis()` → `server/src/services/ai/requirementAnalysisService.ts`.
+   - **Calls:** `1` LLM call per analysis (`temperature: 0.15`).
+   - **Output & Validation:** `aiRequirementResponseSchema` (Zod) + deterministic `verifyEvidenceQuote()` on `confirmedRequirements`, `unclearRequirements`, `ambiguityAnalysis`.
+   - **Errors:** `400 VALIDATION_ERROR` (< 10 chars), `503 AI_NOT_CONFIGURED`, `502 AI_EMPTY_RESPONSE` / `AI_UPSTREAM_ERROR` / `AI_SCHEMA_VALIDATION_ERROR`.
+2. **Clarification Questions, Scope & Initial Brief (`generateQuestionsAndScope`)**
+   - **Entry points:** `POST /api/analyses`, `POST /api/analyses/upload` → `runAndPersistAnalysis()` → `server/src/services/ai/questionsAndScopeService.ts` (also wrapped by `clarificationService.ts` and `scopeSuggestionService.ts`).
+   - **Calls:** `1` LLM call per analysis (`temperature: 0.25`) consuming `originalRequest`, `RequirementAnalysisResult`, and `DependencyImpactItem[]`.
+   - **Output & Validation:** `aiQuestionsAndScopeSchema` (Zod). Enforces `selected: false` on all `optionalRecommendations`.
+3. **Client-Ready Clarification Composer (`composeClarificationDraft`)**
+   - **Entry points:** `POST /api/analyses/:id/clarifications/compose` → `composerController.ts` → `server/src/services/ai/composerService.ts`.
+   - **Calls:** `1` LLM call per draft (`temperature: 0.3`), branched by `channel` (`EMAIL` vs `SLACK`).
+   - **Output & Validation:** `emailDraftSchema` (`subject`, `body`) or `slackDraftSchema` (`body`).
+
+**Deterministic (Non-LLM) Workflows — excluded from LLM benchmark:**
+- `analyzeDependencies` (`dependencyAnalysisService.ts` + `dependencyRules.ts`): clause-level regex/rule engine with negation/conditional certainty tagging.
+- `briefSyncService.ts` (`POST /api/analyses/:id/brief/sync`, `trySyncBriefAfterMutation`): deterministic Markdown builder (`buildCanonicalBriefMarkdown`) + SHA-256 fingerprint (`computeBriefSourceHash`) + optimistic concurrency & `briefManualOverride` guard.
+- `verifyEvidenceQuote` (`requirementAnalysisService.ts`): verbatim / 80%-word-overlap matcher.
+- `documentParserService.ts`: deterministic PDF/DOCX/TXT extraction.
+
+### 30.3 Gemini Implementation Findings
+- **SDK & Model:** `@google/genai@^3.7.0`, default model `gemini-3.5-flash-lite`.
+- **Request Shape:** `ai.models.generateContent({ model, contents: userPrompt, config: { systemInstruction, responseMimeType: 'application/json', temperature } })`.
+- **Portability & Observability Gaps:**
+  - `generateStructuredJson<T>()` discards `response.usageMetadata` (token counts) and request latency.
+  - Relies on Gemini's `responseMimeType: 'application/json'` without passing a JSON Schema object and calls `JSON.parse(text)` directly without stripping Markdown code fences (` ```json ... ``` `).
+  - No explicit SDK request timeout (`AbortController`), retry/backoff on `429`/`5xx`, or rate-limit header handling.
+
+### 30.4 Mock Provider Findings
+- `server/src/services/ai/mockProvider.ts` implements deterministic, input-aware generators for all 3 LLM workflows (`buildDeterministicRequirementAnalysis`, `buildDeterministicQuestionsAndScope`, `buildDeterministicComposerDraft`), dispatched by prompt markers (`<CLARIFICATION_COMPOSER>`, `VALIDATED_REQUIREMENT_ANALYSIS`, or default).
+- Extracts verbatim quotes from `<CLIENT_REQUEST>` so `verifyEvidenceQuote()` passes honestly without fabricating quotes.
+- Must remain unchanged for offline local dev (`AI_PROVIDER=mock`) and CI/E2E (`NODE_ENV=test && TEST_GEMINI_MOCK=true`).
+
+### 30.5 ASI:One API Compatibility Findings (Verified December 13, 2026)
+- **Official Docs:** `https://docs.asi1.ai` (Chat Completions, Structured Outputs, Models & Pricing, Token Usage).
+- **Endpoint & Auth:** `POST https://api.asi1.ai/v1/chat/completions`, `Authorization: Bearer $ASI_ONE_API_KEY` (compatible with OpenAI SDK `baseURL: 'https://api.asi1.ai/v1'`).
+- **Models & Working Context Windows:**
+  - `asi1-mini` (~160,000 tokens): speed-optimized, low latency.
+  - `asi1` (~300,000 tokens): adaptive default balancing reasoning depth, speed, and cost.
+  - `asi1-ultra` (~800,000 tokens): deep-thinking mode for heavy/complex synthesis.
+- **Published Pricing (USD per 1M tokens):**
+  - `asi1-mini`: `$0.18` input / `$0.018` cached input / `$0.45` output.
+  - `asi1`: `$0.50` input / `$0.05` cached input / `$1.90` output.
+  - `asi1-ultra`: `$1.26` input / `$0.126` cached input / `$3.96` output.
+  - Reasoning tokens are billed at the model's output rate.
+- **Structured Output & Parameters:**
+  - Supports `response_format: { type: 'json_schema', json_schema: { name, strict: true, schema } }` on `/v1/chat/completions`; strict mode requires `additionalProperties: false` on every object and all keys listed in `required` (optional fields use `["string", "null"]`).
+  - `temperature` range `0`–`2` (defaults: `1.0` for `asi1`/`asi1-mini`, `0.7` for `asi1-ultra`).
+- **Token Usage & Reasoning Caveats:**
+  - Chat Completions returns `usage.prompt_tokens`, `usage.completion_tokens`, `usage.total_tokens`, `usage.prompt_tokens_details.cached_tokens`, and `usage.completion_tokens_details.reasoning_tokens` (subset of `completion_tokens`).
+  - On `asi1` and `asi1-ultra`, if reasoning exhausts `max_tokens` before producing a final answer, ASI:One automatically retries up to `32,768` tokens and bills **all** generated tokens across attempts.
+- **HTTP Error Codes:** `401` (invalid/missing key), `402` (billing/credit limit reached), `429` (RPM/TPM rate limit; use `Retry-After` / exponential backoff).
+- **Account-Level Facts Still Requiring Verification:** Exact RPM/TPM tier limits on the user's account, whether displayed included credits apply to API calls, and whether `asi1-mini`/`asi1`/`asi1-ultra` honor `temperature <= 0.3` identically with `json_schema` strict mode.
+
+### 30.6 Existing Test Coverage & Gaps
+- **Covered:** 11 server unit files (43 tests incl. `aiProvider.test.ts`, `composer.test.ts`, `verifyEvidenceQuote.test.ts`, `dependencyAnalysis.test.ts`), 5 server integration files (16 tests), 6 client unit/RTL files (14 tests), 3 Playwright E2E specs — all offline/mocked.
+- **Gaps:** No OpenAI-compatible/ASI:One adapter tests, no `usage`/latency telemetry tests, no fenced-JSON parsing resilience tests, and no live cross-provider quality/cost harness.
+
+### 30.7 Proposed Synthetic Benchmark Matrix (Phase 4.2C)
+- **Models Compared:** Gemini (`gemini-3.5-flash-lite`) vs. ASI:One `asi1-mini`, `asi1`, `asi1-ultra`.
+- **8 Synthetic Scenarios (all 3 LLM workflows):**
+  1. `S1-clear-ecommerce`: Well-defined store spec (catalog, cart, Stripe). Tests precision without inventing ambiguities.
+  2. `S2-incomplete-clinic`: Booking portal missing auth, HIPAA/privacy, notifications, and cancellation rules.
+  3. `S3-vague-saas`: Subjective terms ("modern", "blazing fast", "intuitive", "scalable") for `SUBJECTIVE_TERM` & evidence quoting.
+  4. `S4-contradictory-mvp`: Conflicting statements ("launch in 2 weeks with zero budget" vs "custom ML + native iOS/Android + SSO"; "no login needed" vs "role-based admin dashboard").
+  5. `S5-hidden-assumptions`: Unspecified payment gateway, hosting, mobile targets, and data retention to verify assumption restraint.
+  6. `S6-interdependent-tech`: Multi-tenant RBAC + webhooks + PDF/DOCX export + audit logs exercising downstream dependency & scope linkage.
+  7. `S7-lengthy-enterprise`: ~6,000-char multi-section brief testing context retention, latency, and token cost.
+  8. `S8-composer-email-slack`: Unresolved `HIGH`/`MEDIUM` questions drafted for both `EMAIL` and `SLACK` channels.
+
+### 30.8 Quality-Scoring Methodology (Human-Reviewable Rubric)
+- **Functional Correctness (Pass/Fail per call):** HTTP 200, valid JSON parse, Zod schema pass, zero unhandled `502`s, `verifyEvidenceQuote` pass rate (`>= 85%` target).
+- **Semantic Quality (0–2 scale per dimension, human-scored blind across models):**
+  1. Requirement coverage (no missed explicit features).
+  2. Classification accuracy (`CONFIRMED` vs `UNCLEAR` vs `MISSING` without over-promoting vague wishes).
+  3. Evidence grounding (verbatim quotes, zero fabricated evidence).
+  4. Ambiguity & contradiction detection.
+  5. Assumption restraint ("never turn an assumption into a project commitment").
+  6. Clarification question relevance & actionability.
+  7. Scope feasibility & strict separation of `optionalRecommendations` (`selected: false`).
+  8. Composer tone, brevity, and zero invented recipients/answers.
+
+### 30.9 Token, Latency, and Cost Measurement Methodology
+- Add an opt-in metadata wrapper (`generateStructuredJsonWithMetadata`) capturing wall-clock `latencyMs`, `model`, `promptTokens`, `completionTokens`, `reasoningTokens`, `cachedTokens`, `totalTokens`, and `attempts` (retries).
+- Execute **3 repetitions** per `(model, scenario, workflow)` with identical prompts and `temperature` (`0.15` / `0.25` / `0.3`); aggregate **median**, **p95 latency**, **mean tokens**, **USD cost per request & per full 2-call analysis** (using published rates), and **failure/retry rate**.
+
+### 30.10 Integration Risks & Recommended Implementation Design (Phase 4.2B)
+- **MongoDB Schema Constraint:** `Analysis.ts` enforces `aiProvider: { enum: ['gemini', 'mock'] }`. To honor the constraint against modifying MongoDB schemas during evaluation, Phase 4.2B should keep `generateStructuredJson` backward-compatible, introduce `server/src/services/ai/asiOneProvider.ts` (using `fetch` or `openai` SDK against `https://api.asi1.ai/v1/chat/completions`), and keep `Analysis` persistence unchanged (or map benchmark-runner telemetry externally in JSON/CSV artifacts without altering Mongoose schemas).
+- **JSON Fence & Strict Schema Risk:** Strip Markdown code fences before `JSON.parse` and evaluate `json_object` vs strict `json_schema` (noting ASI:One's `additionalProperties: false` + all-`required` rule vs Zod's `.nullish()` transforms).
+- **Timeout & Retry Risk:** Wrap `fetch` in an `AbortController` timeout (e.g., `45s`–`60s`, higher for `asi1-ultra` deep thinking) and bounded exponential backoff on `429`/`502`/`503` (respecting `Retry-After`), **never** silently falling back to `mock`.
+
+### 30.11 Explicit Prerequisites for Phase 4.2B and 4.2C
+1. User review and explicit approval of this Phase 4.2A audit and design.
+2. Explicit user-authorized maximum spending cap before any live API call.
+3. One minimal 1-call credit-accounting verification check on ASI:One before running the full Phase 4.2C benchmark.
+
+
+---
+
+## 31. Phase 4.2B — ASI:One Evaluation Adapter and Benchmark Infrastructure
+
+**Completed Date:** December 13, 2026  
+**Branch:** `kavish` (evaluation-only infrastructure; zero live API calls, zero credits consumed, nothing pushed)
+
+### 31.1 Adapter Architecture & Files Created / Modified
+- **Evaluation-Only Boundary:** ASI:One is strictly isolated under `server/src/evaluation/`. Runtime `AI_PROVIDER` (`'gemini' | 'mock'`), `Analysis.ts` Mongoose enums, `geminiClient.ts`, and `mockProvider.ts` remain untouched.
+- **Files Created:**
+  - `server/src/evaluation/asiOneSchemaConverter.ts` — Zod-to-ASI:One strict JSON Schema converter (`additionalProperties: false`, all keys in `required`, optional/nullable/default/catch wrapped as nullable, `.pipe(...)` unwrapped to target schema; throws clearly on unsupported constructs like `ZodRecord`).
+  - `server/src/evaluation/asiOneAdapter.ts` — Isolated `fetch`-based adapter targeting `POST https://api.asi1.ai/v1/chat/completions` with `Authorization: Bearer $ASI_ONE_API_KEY`, secret sanitization, centralized `ASI_ONE_PRICING`, `AbortController` timeouts (`45s` for `asi1-mini`/`asi1`, `90s` for `asi1-ultra`), and bounded retries (`maxRetries = 2`) for `429`/`5xx`/timeouts/network errors (respecting `Retry-After` + exponential backoff with jitter; never retrying `401`, `402`, `400`, malformed JSON, or Zod validation errors).
+  - `server/src/evaluation/benchmarkDataset.ts` — Versioned synthetic dataset (`DATASET_VERSION = '2026-12-13.v1'`) with scenarios `S1`–`S8` and explicit `WORKFLOW_SCENARIO_MAP` covering `REQUIREMENT_ANALYSIS`, `QUESTIONS_AND_SCOPE`, `COMPOSER_EMAIL`, and `COMPOSER_SLACK`.
+  - `server/src/evaluation/benchmarkRunner.ts` — Multi-model runner (`gemini-3.5-flash-lite`, `asi1-mini`, `asi1`, `asi1-ultra`), defaulting `repetitions = 3` and `allowLiveApi = false`, capturing usage (`promptTokens`, `completionTokens`, `totalTokens`, `cachedPromptTokens`, `reasoningTokens`), latency, retries, evidence verification rate, and estimated USD cost, with per-execution `try/catch` isolation and raw JSON output (`raw/<executionId>.json`).
+  - `server/src/evaluation/benchmarkReporter.ts` — Generates `summary.csv`, `summary.md` (with directional-comparison note), and blind human-review artifacts (`blind-review/review-items.json`, `blind-review/answer-key.json`, `blind-review/rubric-template.md` on a `0–2` scale across 8 dimensions).
+  - `server/src/evaluation/runBenchmarkCli.ts` — CLI entrypoint supporting `--mode=mock` (default) and gated `--mode=live --confirm-spend`.
+  - `server/tests/unit/asiOneAdapter.test.ts` and `server/tests/unit/benchmarkRunner.test.ts`.
+- **Files Modified:**
+  - `server/.env.example` (added optional `ASI_ONE_API_KEY=""` placeholder).
+  - `.gitignore` (ignored `benchmark-output/` and `server/benchmark-output/`).
+  - `server/src/services/ai/requirementAnalysisService.ts`, `questionsAndScopeService.ts`, `composerService.ts` (exported existing schema constants and system instructions without changing runtime behaviour).
+
+### 31.2 Usage Guide (Mocked vs. Future Authorized Live Run)
+- **Mocked Benchmark (offline, zero credits):**
+  ```powershell
+  cd D:\BriefsReady\BriefReady\server
+  npx.cmd tsx src/evaluation/runBenchmarkCli.ts --mode=mock --reps=1
+  ```
+- **Future Authorized Live Benchmark (Phase 4.2C, requires explicit approval & spend cap):**
+  - Requires `ASI_ONE_API_KEY` and `GEMINI_API_KEY` in local environment plus explicit `--mode=live --confirm-spend --reps=3`.
+  - At `3` repetitions across all `4` models (`16` scenario-workflow pairs/model × `3` reps = `48` executions/model, `192` total executions across 4 models: `144` ASI:One calls + `48` Gemini calls).
+
+### 31.3 Verification Results (Phase 4.2B)
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests (`--fileParallelism=false`) | **Passed** | 13 files, 59 tests (`asiOneAdapter.test.ts`: 12/12, `benchmarkRunner.test.ts`: 4/4) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 5 files, 16 tests |
+| Mocked Benchmark CLI (`--mode=mock --reps=1`) | **Passed** | 64/64 executions succeeded |
+
+### 31.4 Known Limitations & Confirmations
+- **Limitations:** `zodToAsiStrictJsonSchema` does not support `ZodRecord` or `ZodIntersection`; Gemini cost estimation in `benchmarkRunner.ts` records `costStatus: 'UNAVAILABLE'` (token counts are captured via `usageMetadata`, while Gemini pricing is not hardcoded); `asi1`/`asi1-ultra` internal reasoning-retry token overhead is only observable via total `completion_tokens` / `reasoning_tokens` returned by the API.
+- **Confirmations:** Zero live API calls were made, zero ASI:One credits were consumed, Gemini and mock providers remain intact, ASI:One remains evaluation-only, MongoDB schemas are unchanged, and no remote was pushed.
+
+
+---
+
+## 32. Phase 4.2B.1 — Live Evaluation Safety and Production-Flow Fidelity
+
+**Completed Date:** December 13, 2026  
+**Branch:** `kavish` (mocked tests only; zero live API requests, zero credits consumed, nothing pushed)
+
+### 32.1 CLI Selection, Preflight & Request Limits (`server/src/evaluation/runBenchmarkCli.ts`, `benchmarkRunner.ts`)
+- Added `"benchmark": "tsx src/evaluation/runBenchmarkCli.ts"` in `server/package.json`.
+- **Filters (validated strictly before execution):** `--models=<csv>`, `--scenarios=<csv>`, `--workflows=<csv>` (`REQUIREMENT_ANALYSIS`, `QUESTIONS_AND_SCOPE`, `COMPOSER_EMAIL`, `COMPOSER_SLACK`), `--reps=<int>`. Unknown values fail fast.
+- **Request Limits:**
+  - `--max-requests=<int>` caps **logical executions** (checked before starting each execution).
+  - `--max-http-attempts=<int>` caps **actual outbound HTTP attempts including retries** via `HttpAttemptGuard` passed into `callAsiOneStructured()` and `callGeminiEvaluation()`. Blocked retries are never counted as HTTP attempts and fail with `HTTP_ATTEMPT_LIMIT_REACHED`.
+- **Preflight (`--dry-run`):** Computes and prints selected providers/models, scenarios, workflows, repetitions, `plannedLogicalExecutions`, `maxPossibleHttpAttempts`, applicable limits, and prerequisite dependencies without network requests.
+
+### 32.2 Separate Provider Authorization & Cumulative Budget Guard
+- **ASI:One Live Authorization:** Requires `--mode=live`, `--confirm-asi-spend` (or legacy alias `--confirm-spend`, which never authorizes Gemini), and an explicit positive `--max-asi-budget-usd=<amount>` (no hardcoded default).
+- **Gemini Live Authorization:** Requires `--confirm-gemini-spend` separately. Mixed runs require both confirmations.
+- **Cumulative ASI:One Budget Guard (`benchmarkRunner.ts`):**
+  - Tracks cumulative `estimatedCostUsd` across all selected ASI:One models (`asi1-mini`, `asi1`, `asi1-ultra`) without resetting between models, and includes billable usage from failed attempts when returned.
+  - Performs a conservative pre-request reservation (`estimateAsiReservationUsd`) before each ASI:One execution and stops cleanly if `reservation > remainingBudget`.
+  - **Missing Usage Metadata Policy:** If an ASI:One request succeeds (or returns HTTP 200) without usable billing metadata, `missingUsageEncountered` is flagged and subsequent ASI:One requests are halted conservatively.
+  - **Best-Effort Stop-Loss Limitation:** Because actual token counts are unknown pre-request and `asi1`/`asi1-ultra` can perform provider-side reasoning retries up to `32,768` tokens (billing all generated tokens across attempts), this guard is a **best-effort stop-loss**, not a mathematically guaranteed hard financial ceiling. A provider-side account spending limit is required for a true financial ceiling.
+  - **Gemini Accounting:** Tracked separately in `geminiUsage` (`executedRequests`, `promptTokens`, `completionTokens`, `reasoningTokens`, `totalTokens`, `costStatus: 'UNAVAILABLE'`) and never mixed into the ASI:One budget.
+
+### 32.3 Production-Flow Fidelity (`BLOCKED_PREREQUISITE_FAILED`)
+- Removed the empty `RequirementAnalysisResult` fallback when `REQUIREMENT_ANALYSIS` fails.
+- Each repetition (`1..repetitions`) tracks its own `REQUIREMENT_ANALYSIS` outcome independently. If `REQUIREMENT_ANALYSIS` fails in repetition `r`, `QUESTIONS_AND_SCOPE` in repetition `r` is **not** sent to any provider (`httpAttempts: 0`) and is recorded as `status: 'BLOCKED_PREREQUISITE_FAILED'` referencing `blockedByExecutionId`.
+- Aggregate CSV and Markdown reports (`benchmarkReporter.ts`) distinguish `successCount`, `failureCount`, `blockedCount`, `skippedCount`, `plannedLogicalExecutions`, `executedLogicalCount`, and `actualHttpAttempts`.
+
+### 32.4 Practical Command Examples
+- **Mocked single-request preflight (executed in verification):**
+  ```powershell
+  npm.cmd run benchmark -- --mode=mock --models=asi1-mini --scenarios=S8 --workflows=COMPOSER_EMAIL --reps=1 --dry-run
+  ```
+- **Mocked selected benchmark (executed in verification):**
+  ```powershell
+  npm.cmd run benchmark -- --mode=mock --models=asi1-mini --scenarios=S1,S8 --reps=1
+  ```
+- **Live ASI:One command syntax (example only and not executed):**
+  ```powershell
+  npm.cmd run benchmark -- --mode=live --confirm-asi-spend --max-asi-budget-usd=<CAP> --models=asi1-mini --scenarios=S8 --workflows=COMPOSER_EMAIL --reps=1
+  ```
+- **Mixed-provider live command syntax (example only and not executed):**
+  ```powershell
+  npm.cmd run benchmark -- --mode=live --confirm-asi-spend --confirm-gemini-spend --max-asi-budget-usd=<CAP> --reps=3 --max-requests=192 --max-http-attempts=480
+  ```
+
+### 32.5 Verification Results (Phase 4.2B.1)
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests (`--fileParallelism=false --testTimeout=30000`) | **Passed** | 13 files, 63 tests (`asiOneAdapter.test.ts`: 13/13, `benchmarkRunner.test.ts`: 7/7) |
+| `server` integration tests (`mongo:8.0`) | **Passed** | 5 files, 16 tests |
+| Mocked CLI `--dry-run` & `--scenarios=S1,S8` | **Passed** | 1 planned dry-run; 4/4 mocked executions (`httpAttempts=0`) |
+
+
+---
+
+## 33. Final Release — ASI:One `asi1-mini` Adoption, Shared Workspace, Judge Demo & Deployment Guide
+
+**Completed Date:** December 13, 2026  
+**Branch:** `kavish` (local commits only; nothing pushed to `origin` or `upstream`)
+
+### 33.1 Preserved Phase 4.2C Partial Benchmark Decision
+- **Stopped cleanly at:** `121 / 144` completed logical executions (`149` HTTP attempts, **`$2.175703`** cumulative estimated ASI:One cost vs `$3.00` local budget stop-loss; `23` `asi1-ultra` executions intentionally unattempted).
+- **Per-Model Results (preserved in `server/benchmark-output/phase-42c-asi1-full-144/`):**
+  - `asi1-mini`: `48/48` succeeded, `0` retries, `0` reasoning tokens, `197,866` total tokens, **`$0.061161` est. cost**.
+  - `asi1`: `39` succeeded, `6` failed (`5 TIMEOUT`, `1 UPSTREAM_TRANSIENT`), `3` `BLOCKED_PREREQUISITE_FAILED`, `21` retries, `226,809` reasoning tokens, **`$0.716126` est. cost**.
+  - `asi1-ultra`: `21` succeeded, `3` failed (`2 TIMEOUT`, `1 UPSTREAM_TRANSIENT`), `1` `BLOCKED_PREREQUISITE_FAILED`, `11` retries, `228,124` reasoning tokens, **`$1.398416` est. cost** (`23` remaining intentionally unattempted).
+- **Decision:** Adopt **ASI:One (`asi1-mini`)** as default primary runtime provider based on observed completion reliability and cost, preserve Gemini (`gemini-3.5-flash-lite`) as alternative and deterministic `mock` for offline/tests, with **no automatic fallback** between providers.
+
+### 33.2 Phase 4.2D — Runtime ASI:One Adoption
+- Updated `server/src/config/env.ts` (`AI_PROVIDER: 'asi1' | 'gemini' | 'mock'`, default `'asi1'`; `ASI_ONE_API_KEY`; `ASI_ONE_MODEL` default `'asi1-mini'`). Production `AI_PROVIDER=mock` remains blocked.
+- Updated `server/src/models/Analysis.ts` (`aiProvider` enum expanded additively to `['asi1', 'gemini', 'mock']`, default `'asi1'`). Existing `'gemini'` and `'mock'` records remain valid with zero destructive migration required.
+- Updated `server/src/services/ai/geminiClient.ts` to route `'asi1'` directly to `callAsiOneStructured()` (with strict JSON Schema passed from `requirementAnalysisService.ts`, `questionsAndScopeService.ts`, and `composerService.ts`), preserving `'gemini'` and `'mock'` with zero silent fallback.
+- Updated `server/package.json` `"benchmark"` script to `"tsx -r dotenv/config src/evaluation/runBenchmarkCli.ts"`.
+- Updated `client/src/types/index.ts`, `DashboardPage.tsx`, and `ClarificationComposerModal.tsx` types to `'asi1' | 'gemini' | 'mock'`.
+
+### 33.3 Phase 5 — Interactive Shared Project Workspace (Backend Foundation)
+- Added `ProjectMember`, `ProjectInvitation` (SHA-256 `tokenHash`, expiration, revocation, single-account acceptance), `ProjectComment`, and `ProjectDecision` models (`server/src/models/`).
+- Added `resolveAnalysisAccess()` (`server/src/services/collaborationAuthService.ts`) enforcing `OWNER`, `TEAM_MEMBER`, and `CLIENT` permissions on every `/api/analyses/:id/workspace/...` endpoint plus `POST /api/invitations/accept`.
+- **Not yet wired in frontend UI:** Shared workspace management drawer and `/invite/:token` page remain follow-up UI tasks.
+
+### 33.4 Phase 5.1 — Isolated Judge Demo Experience (Backend Foundation)
+- Added `isDemo` / `demoExpiresAt` on `User` (`server/src/models/User.ts`).
+- Added `POST /api/demo/session` (rate-limited, creates isolated ephemeral user with `2h` JWT + synthetic seeded project) and `POST /api/demo/reset` (restricted to `isDemo === true` users; returns `403` for real users).
+- **Not yet wired in frontend UI:** "Try Judge Demo" button on `LoginPage.tsx` remains a follow-up UI task.
+
+### 33.5 Deployment Checklist (Render + Vercel + Atlas)
+- **Render Backend Environment Variables:**
+  - `NODE_ENV=production`
+  - `MONGODB_URI=<Atlas connection string>`
+  - `JWT_SECRET=<strong random secret>`
+  - `JWT_EXPIRES_IN=7d`
+  - `TRUST_PROXY_HOPS=1`
+  - `CLIENT_URL=<Vercel production origin>`
+  - `CLIENT_URL_PATTERN=<optional strict Vercel preview regex>`
+  - `AI_PROVIDER=asi1`
+  - `ASI_ONE_API_KEY=<user-entered secret>`
+  - `ASI_ONE_MODEL=asi1-mini`
+  - `GEMINI_API_KEY=<optional, only if switching AI_PROVIDER=gemini>`
+  - `GEMINI_MODEL=gemini-3.5-flash-lite`
+- **Build / Start Commands (Render):** Build `npm ci && npm run build`; Start `npm start`.
+- **Vercel Frontend Environment Variable:** `VITE_API_URL=<Render backend base URL>`.
+- **Database Migration:** Additive only (`Analysis.aiProvider` enum adds `'asi1'`; new collections auto-created with indexes). Zero destructive changes to existing records.
+- **Post-Deploy Smoke Check:** `GET /api/health` → confirm `"status": "ok"` and `"aiProvider": "asi1"`.
+- **Rollback:** Set `AI_PROVIDER=gemini` (with `GEMINI_API_KEY`) on Render and restart, or redeploy previous commit `9fa58fb`.
+
+
+---
+
+## 34. Final Phase — Shared Workspace UI, Judge Demo UI & Release Verification
+
+**Completed Date:** December 13, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### 34.1 Frontend Features Implemented
+- **Shared Workspace Panel (`client/src/components/common/WorkspacePanel.tsx`, mounted in `ClarificationScopePage.tsx`):**
+  - Displays owner, members, roles (`OWNER | TEAM_MEMBER | CLIENT`), and active invitations with expiry/status.
+  - Owners can create `CLIENT` or `TEAM_MEMBER` invitation links, copy them, revoke pending invitations, and remove members.
+  - All participants can post and view timestamped comments.
+  - `OWNER` and `CLIENT` can approve/reject scope items (refreshing the checklist); `TEAM_MEMBER` sees only `DECISION_NOTE`.
+  - Defensive payload validation prevents rendering crashes on unexpected API responses.
+- **Invitation Acceptance Page (`client/src/pages/AcceptInvitePage.tsx`, route `/invite/:token`):**
+  - Validates token format, guides unauthenticated users to Sign in / Register, handles invalid/revoked/expired/reused errors, and redirects to `/analyses/:id/clarification` after acceptance.
+- **Judge Demo UI (`client/src/pages/AuthPages.tsx`, `AuthContext.tsx`, `AppShell.tsx`):**
+  - Visible **Try Judge Demo** button on `LoginPage` calls `POST /api/demo/session`, stores the restricted 2-hour demo session, and navigates directly to the isolated synthetic project.
+  - Compact **Judge Demo Mode** banner with **Reset Demo Data** (`POST /api/demo/reset`) is shown strictly for `user.isDemo === true`.
+
+### 34.2 Security Hardening
+- `server/src/middleware/auth.ts`: `requireAuth` now selects `isDemo` and `demoExpiresAt` and rejects expired demo sessions with `401 Unauthorized` even if a token outlived the expected window.
+- Invitation tokens remain SHA-256 hashed (`tokenHash`), single-account bound, expiring, and revocable. Raw tokens are never logged.
+
+### 34.3 Final Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests (`--fileParallelism=false --testTimeout=30000`) | **Passed** | 13 files |
+| `server` integration tests (`mongo:8.0`, `--testTimeout=30000`) | **Passed** | 6 files, 18 tests |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false --pool=threads`) | **Passed** | 7 files, 17 tests |
+| Playwright `e2e/smoke.spec.ts` | **Passed** | 1 passed (3.2s) |
+| Playwright `e2e/demo-and-workspace.spec.ts` | **Passed** | 1 passed (4.2s) |
+
+### 34.4 Rollback Note
+- **Prefer provider switch over older code rollback:** Because new analyses may persist `aiProvider: 'asi1'`, switching `AI_PROVIDER=gemini` (with `GEMINI_API_KEY`) on this release commit preserves full read/write compatibility with all documents. Rolling back to pre-Phase-4.2D code (`9fa58fb` or earlier) would reject `'asi1'` in Mongoose enum validation if those records are re-saved.
+
+
+---
+
+## 35. Final Production Readiness Fixes (P0–P2)
+
+**Completed Date:** December 13, 2026  
+**Branch:** `kavish` (local commit only; nothing pushed to `origin` or `upstream`)
+
+### 35.1 P0 — Invited Collaborator Project Access
+- Updated `getAnalysis` in `server/src/controllers/analysisController.ts` to authorize via `resolveAnalysisAccess()` instead of `getOwnedAnalysisOrThrow()`. Active `OWNER`, `CLIENT`, and `TEAM_MEMBER` participants can now read invited projects; `shareLinks` are returned **only** to `OWNER`.
+- Updated `listAnalyses` in `server/src/controllers/analysisController.ts` to return owned analyses **and** active `ProjectMember` analyses without duplicates, adding `memberRole` (`OWNER | CLIENT | TEAM_MEMBER`) while preserving status/search filters.
+- Verified end-to-end with expanded two-account integration assertions in `server/tests/integration/workspaceAndDemo.integration.test.ts` (invite → accept → `GET /api/analyses/:id` → `GET /api/analyses` list → `shareLinks` hidden → owner-only `PATCH`/`DELETE` blocked → outsider `403` → removal revokes `GET /api/analyses/:id`).
+
+### 35.2 P1 — Render Blueprint (`render.yaml`)
+- Updated `render.yaml` to use `npm ci && npm run build`, `JWT_EXPIRES_IN: 7d`, `TRUST_PROXY_HOPS: 1`, `CLIENT_URL` / `CLIENT_URL_PATTERN` (`sync: false`), `AI_PROVIDER: asi1`, `ASI_ONE_API_KEY` (`sync: false`), `ASI_ONE_MODEL: asi1-mini`, and optional `GEMINI_API_KEY` / `GEMINI_MODEL`.
+
+### 35.3 P2 — Standalone Image Input (Offline OCR)
+- Added `tesseract.js` + `@tesseract.js-data/eng` (100% offline local traineddata, zero external OCR calls, zero new `npm audit` advisories — total remains `14`).
+- Extended `server/src/services/documentParserService.ts` for `.png`, `.jpg`, `.jpeg`, and `.webp`: magic-byte checks, extension-to-subtype match, pure-Node header dimension/pixel-count guards (`4096×4096`, `16 MP`), `5 MB` upload cap, `15s` timeout, worker termination in `finally`, and explicit rejection of blank/unreadable images (`422 IMAGE_NO_EXTRACTABLE_TEXT`).
+- Updated `Analysis.ts` (`inputSourceType` enum adds `'IMAGE'`) and `client/src/pages/DashboardPage.tsx` (`ALLOWED_EXTENSIONS`, `accept=`, label/error text).
+- **Scanned-PDF status:** Scanned/image-only PDFs remain unsupported and explicitly return `422 PDF_NO_EXTRACTABLE_TEXT`.
+
+### 35.4 MongoDB Atlas Index Deployment Strategy
+- `server/src/config/db.ts` uses Mongoose default `autoIndex: true` (no TTL indexes on project, decision, or invitation records).
+- Declared indexes: `ProjectMember` (`{ analysisId, userId }` unique compound), `ProjectInvitation` (`tokenHash` unique, `expiresAt` ordinary), `ProjectComment` (`analysisId`), `ProjectDecision` (`analysisId`), `User` (`email` unique, `isDemo`), `Analysis` (`userId`).
+- Before/after first deploy on Atlas, confirm the DB user has `createIndex` privilege (or run `Model.syncIndexes()` on the new collections once).
+
+### 35.5 Verification Results
+| Check | Result | Notes |
+|---|---|---|
+| `server` `lint`, `typecheck`, `build` | **Passed** | 0 errors |
+| `server` unit tests (`--fileParallelism=false --testTimeout=30000`) | **Passed** | 14 files, 68 tests (`imageParser.test.ts`: 4/4, `documentParser.test.ts`: 7/7) |
+| `server` integration tests (`mongo:8.0`, `--testTimeout=30000`) | **Passed** | 6 files, 18 tests |
+| `client` `lint`, `typecheck`, `build` | **Passed** | 0 errors (4 pre-existing `react-refresh` warnings) |
+| `client` unit/RTL tests (`--fileParallelism=false --pool=threads`) | **Passed** | 7 files, 17 tests |

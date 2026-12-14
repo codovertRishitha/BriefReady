@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import {
   createAnalysis,
+  createAnalysisFromUpload,
   deleteAnalysis,
   duplicateAnalysis,
   getAnalysis,
   listAnalyses,
   updateAnalysis,
+  updateRequirement,
 } from '../controllers/analysisController';
 import {
   createQuestion,
@@ -22,19 +24,25 @@ import {
   getScopeItems,
   updateScopeItem,
 } from '../controllers/scopeController';
+import { syncBrief } from '../controllers/briefController';
+import { composeClarification } from '../controllers/composerController';
 import { createShareLink, revokeShareLink } from '../controllers/shareController';
 import { requireAuth } from '../middleware/auth';
 import { createRateLimiter } from '../middleware/rateLimit';
+import { handleSingleDocumentUpload } from '../middleware/upload';
 import { validateBody } from '../middleware/validate';
 import {
   bulkScopeUpdateSchema,
+  composeClarificationSchema,
   createAnalysisSchema,
   createQuestionSchema,
   createScopeItemSchema,
   createShareSchema,
+  syncBriefSchema,
   updateAnalysisSchema,
   updateQuestionSchema,
   updateScopeItemSchema,
+  updateSingleRequirementSchema,
 } from '../schemas/analysisSchemas';
 
 const router = Router();
@@ -49,11 +57,19 @@ router.use(requireAuth);
 
 // Analyses CRUD
 router.post('/', aiAnalysisRateLimit, validateBody(createAnalysisSchema), createAnalysis);
+router.post('/upload', aiAnalysisRateLimit, handleSingleDocumentUpload, createAnalysisFromUpload);
 router.get('/', listAnalyses);
 router.get('/:id', getAnalysis);
 router.patch('/:id', validateBody(updateAnalysisSchema), updateAnalysis);
 router.post('/:id/duplicate', duplicateAnalysis);
 router.delete('/:id', deleteAnalysis);
+
+// Individual Requirement Editing & Reclassification
+router.patch(
+  '/:id/requirements/:reqId',
+  validateBody(updateSingleRequirementSchema),
+  updateRequirement
+);
 
 // Clarification Questions
 router.get('/:id/questions', getQuestions);
@@ -69,6 +85,17 @@ router.post('/:id/scope', validateBody(createScopeItemSchema), createScopeItem);
 router.patch('/:id/scope', validateBody(updateScopeItemSchema), updateScopeItem);
 router.patch('/:id/scope/bulk', validateBody(bulkScopeUpdateSchema), bulkUpdateScopeItems);
 router.delete('/:id/scope/:itemId', deleteScopeItem);
+
+// Final Brief Synchronization
+router.post('/:id/brief/sync', validateBody(syncBriefSchema), syncBrief);
+
+// Client-Ready Clarification Composer
+router.post(
+  '/:id/clarifications/compose',
+  aiAnalysisRateLimit,
+  validateBody(composeClarificationSchema),
+  composeClarification
+);
 
 // Share Links
 router.post('/:id/share', validateBody(createShareSchema), createShareLink);

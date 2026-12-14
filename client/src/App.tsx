@@ -3,6 +3,7 @@ import { ProtectedRoute } from './components/layout/ProtectedRoute';
 import { AuthProvider } from './contexts/AuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './contexts/ToastContext';
+import { AcceptInvitePage } from './pages/AcceptInvitePage';
 import { LoginPage, RegisterPage } from './pages/AuthPages';
 import { ClarificationScopePage } from './pages/ClarificationScopePage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -23,6 +24,7 @@ export function App() {
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/shared/:token" element={<SharedBriefPage />} />
+              <Route path="/invite/:token" element={<AcceptInvitePage />} />
 
               <Route
                 path="/dashboard"

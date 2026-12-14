@@ -16,6 +16,7 @@ import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
+import { api } from '../../lib/api';
 import { cn } from '../ui/Primitives';
 
 interface AppShellProps {
@@ -33,6 +34,20 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [resettingDemo, setResettingDemo] = useState(false);
+
+  const handleResetDemo = async () => {
+    setResettingDemo(true);
+    try {
+      const res = await api.post<{ reset: boolean; seededAnalysisId: string }>('/demo/reset');
+      toast('Judge demo workspace reset');
+      navigate(`/analyses/${res.seededAnalysisId}/clarification`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to reset demo session', 'error');
+    } finally {
+      setResettingDemo(false);
+    }
+  };
 
   const handleLogout = async () => {
     await logout();
@@ -223,6 +238,25 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:py-8">
+          {user?.isDemo && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+              <span>
+                <strong>Judge Demo Mode</strong> — Isolated synthetic sandbox session
+                {user.demoExpiresAt
+                  ? ` (expires ${new Date(user.demoExpiresAt).toLocaleTimeString()})`
+                  : ''}
+                . Real user data is inaccessible.
+              </span>
+              <button
+                type="button"
+                disabled={resettingDemo}
+                onClick={() => void handleResetDemo()}
+                className="rounded-lg border border-amber-500/40 bg-surface-elevated px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-surface-subtle disabled:opacity-50"
+              >
+                {resettingDemo ? 'Resetting…' : 'Reset Demo Data'}
+              </button>
+            </div>
+          )}
           {children}
         </main>
       </div>

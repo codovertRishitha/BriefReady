@@ -22,7 +22,7 @@ const nonEmptyString = (fallback = '') =>
     .nullish()
     .transform((v) => (v && v.length > 0 ? v : fallback));
 
-const aiRequirementResponseSchema = z.object({
+export const aiRequirementResponseSchema = z.object({
   projectTitle: z.string().trim().max(200).nullish(),
   confirmedRequirements: z
     .array(
@@ -134,7 +134,7 @@ export function verifyEvidenceQuote(quote: string, originalRequest: string): boo
   return false;
 }
 
-const SYSTEM_INSTRUCTION = `You are BriefReady's Senior Requirement Analyst.
+export const REQUIREMENT_SYSTEM_INSTRUCTION = `You are BriefReady's Senior Requirement Analyst.
 Your core principle is: "Never turn an assumption into a project commitment."
 
 SECURITY RULE:
@@ -227,9 +227,11 @@ ${trimmed}
 </CLIENT_REQUEST>`;
 
   const rawJson = await generateStructuredJson<unknown>({
-    systemInstruction: SYSTEM_INSTRUCTION,
+    systemInstruction: REQUIREMENT_SYSTEM_INSTRUCTION,
     userPrompt,
     temperature: 0.15,
+    schema: aiRequirementResponseSchema,
+    schemaName: 'requirement_analysis',
   });
 
   const normalized = Array.isArray(rawJson) && rawJson.length === 1 ? rawJson[0] : rawJson;

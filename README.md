@@ -23,8 +23,8 @@ Rather than forcing clients to adopt a rigid intake form, **BriefReady analyzes 
 
 ## Key Features
 
-### 1. Evidence-Backed Requirement & Risk Analysis
-Paste any informal request (up to 15,000 characters) or load the built-in example. BriefReady classifies **Confirmed Requirements**, **Unclear Requirements**, **Missing Information**, and **Ambiguities / Assumptions / Contradictions**, and runs a deterministic quote-verification check (`verifyEvidenceQuote`) to flag any unverified AI citations.
+### 1. Evidence-Backed Requirement & Risk Analysis (Text + PDF/DOCX/TXT Upload)
+Paste any informal request (up to 15,000 characters), load the built-in example, or upload a **PDF**, **DOCX**, or **TXT** document (max **5 MB**; scanned/image-only PDFs requiring OCR are not supported). Extracted text feeds into the exact same analysis pipeline without storing original binary files on disk. BriefReady classifies **Confirmed Requirements**, **Unclear Requirements**, **Missing Information**, and **Ambiguities / Assumptions / Contradictions**, and runs a deterministic quote-verification check (`verifyEvidenceQuote`) to flag any unverified AI citations.
 
 <!-- Screenshot placeholder: Capture RequirementAnalysisPage (/analyses/:id/requirements) showing the 3 summary cards, Confirmed Requirements with Supporting Evidence, and Ambiguity & Assumption Detection. -->
 
@@ -33,8 +33,8 @@ A deterministic TypeScript rule engine evaluates signals across the client reque
 
 <!-- Screenshot placeholder: Capture Dependency Impact Analysis section on RequirementAnalysisPage (/analyses/:id/requirements) showing Unresolved Decision -> Potentially Affected Areas cards. -->
 
-### 3. Prioritized Clarification Questions & Soft-Delete Workflow
-BriefReady generates contextual clarification questions tagged by category, priority (`HIGH` / `MEDIUM` / `LOW`), and rationale. Users can edit questions inline, change priority, mark items resolved, add custom questions, copy individual or all questions, and soft-delete or restore questions via the **Active / Deleted** tabs.
+### 3. Prioritized Clarification Questions, Soft-Delete & Clarification Composer
+BriefReady generates contextual clarification questions tagged by category, priority (`HIGH` / `MEDIUM` / `LOW`), and rationale. Users can edit questions inline, change priority, mark items resolved, add custom questions, copy individual or all questions, and soft-delete or restore questions via the **Active / Deleted** tabs. Users can also open the **Client-Ready Clarification Composer** (`Compose Message`) to generate editable Email and Slack drafts from selected unresolved questions (with copy-to-clipboard and `mailto:` support; BriefReady never sends messages directly and uses no email/Slack API provider).
 
 <!-- Screenshot placeholder: Capture Section A of ClarificationScopePage (/analyses/:id/clarification) showing question cards, priority selector, Resolved toggle, and Active/Deleted tabs. -->
 
@@ -140,11 +140,17 @@ GEMINI_MODEL=gemini-3.5-flash-lite
 | `PORT` | No | Backend HTTP server port | `5500` |
 | `MONGODB_URI` | Yes | MongoDB connection string | — |
 | `JWT_SECRET` | Yes | Secret for signing JWT tokens/cookies (min 8 chars) | — |
-| `JWT_EXPIRES_IN` | No | Token expiration (`never`, `none`, or duration like `7d`) | `never` |
+| `JWT_EXPIRES_IN` | No | Token & cookie expiration (`7d`, `24h`, `30m`, or `never`) | `7d` |
 | `CLIENT_URL` | No | Comma-separated allowed CORS origins | `https://briefready-client-e7li.vercel.app,http://localhost:5180` |
+| `CLIENT_URL_PATTERN` | No | Optional regex for staging preview CORS origins | `""` |
 | `NODE_ENV` | No | Runtime mode (`development`, `production`, `test`) | `development` |
-| `GEMINI_API_KEY` | Yes (for AI) | Google Gemini API key (server-side only) | `""` |
+| `TRUST_PROXY_HOPS` | No | Reverse-proxy hop count for `express` (`1` on Render) | `1` |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | No | Auth rate-limit window in milliseconds | `900000` (15m) |
+| `AUTH_RATE_LIMIT_MAX` | No | Max `/login` or `/register` requests per IP per window | `10` |
+| `AI_PROVIDER` | No | `gemini` (default, requires key) or `mock` (offline deterministic local dev; blocked in `production`) | `gemini` |
+| `GEMINI_API_KEY` | Yes when `AI_PROVIDER=gemini` | Google Gemini API key (server-side only; not required when `AI_PROVIDER=mock`) | `""` |
 | `GEMINI_MODEL` | No | Gemini model identifier | `gemini-3.5-flash-lite` |
+| `TEST_MONGODB_URI` | Tests only | Explicit isolated test DB URI (must contain `test`, never Atlas SRV) | `mongodb://127.0.0.1:27017/briefready_test` |
 
 #### Frontend Environment Variables (Production / Custom API)
 
@@ -172,16 +178,45 @@ npm run dev
 - **Backend API:** `http://localhost:5500`
 - **Health Check:** `GET http://localhost:5500/api/health`
 
-### 4. Production Build Commands
+### 4. Local MongoDB (Docker Compose)
+
+Requires **Node.js 24+** (`v24.18.0` verified), **npm 11+**, and **Docker Desktop**:
 
 ```bash
-# Build & run backend (from server/)
-npm run build
-npm start
+# Start local MongoDB 8.0 (bound to 127.0.0.1:27017)
+docker compose up -d
 
-# Build frontend (from client/)
+# Stop local MongoDB (preserves named volume briefready_mongo_data)
+docker compose down
+```
+
+Local development URI: `mongodb://127.0.0.1:27017/briefready`
+
+### 5. Testing, Linting & CI
+
+```bash
+# Backend (from server/)
+npm run lint
+npm run typecheck
+npm test                  # Unit tests (no DB or Gemini key required)
+TEST_MONGODB_URI=mongodb://127.0.0.1:27017/briefready_test npm run test:integration
+npm run build
+
+# Frontend (from client/)
+npm run lint
+npm run typecheck
+npm test                  # Vitest + React Testing Library
+npm run test:e2e:smoke    # Playwright critical smoke tests (requires running app + TEST_GEMINI_MOCK=true)
+npm run test:e2e          # Full Playwright E2E regression suite
 npm run build
 ```
+
+- **Local Mock Mode (No Gemini Key Required):** Copy `server/.env.example` to `server/.env` (sets `AI_PROVIDER="mock"`), start local MongoDB with `docker compose up -d`, then run `npm run dev` in both `server/` and `client/`. The UI shows a **Demo Mode · Mock AI** indicator so simulated output is never confused with live Gemini results.
+- **Test-Only Mock:** Automated tests set `NODE_ENV=test` and `TEST_GEMINI_MOCK=true` so CI and local tests never hit Gemini.
+- **Live Gemini Mode & Staging:** Set `AI_PROVIDER="gemini"` and provide a valid server-side `GEMINI_API_KEY`. Missing keys fail immediately with `503 AI_NOT_CONFIGURED` (never silently fall back to mock). `AI_PROVIDER="mock"` is rejected at startup when `NODE_ENV="production"`.
+- **Test Database Safety:** `test:integration` fails closed if `TEST_MONGODB_URI` is missing, uses `mongodb+srv://`, or targets a database name without `test`.
+- **CI (`.github/workflows/ci.yml`):** Runs on pushes to `kavish` (smoke E2E + all checks) and PRs targeting `main` (full E2E + all checks) using an isolated `mongo:8.0` service container and test-only Gemini mocking. CI never deploys.
+- **Staging Architecture:** Vercel Preview deployments must set `VITE_API_URL` to `https://briefready-api-staging.onrender.com` (Render Free service backed by a separate MongoDB Atlas Free M0 staging cluster). Production (`main`) remains untouched.
 
 ---
 

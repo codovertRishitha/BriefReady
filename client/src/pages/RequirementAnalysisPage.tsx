@@ -13,14 +13,26 @@ import {
   Share2,
   ShieldAlert,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ShareModal } from '../components/common/ShareModal';
 import { AppShell } from '../components/layout/AppShell';
 import { Badge, Button, Card, Modal, Spinner } from '../components/ui/Primitives';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
-import { AnalysisBundle, AnalysisStatus } from '../types';
+import { AnalysisBundle, AnalysisStatus, PriorityLevel } from '../types';
+
+type RequirementClassification = 'CONFIRMED' | 'UNCLEAR' | 'MISSING';
+
+interface EditingRequirementState {
+  id: string;
+  currentClassification: RequirementClassification;
+  targetClassification: RequirementClassification;
+  title: string;
+  description: string;
+  category: string;
+  priority: PriorityLevel;
+}
 
 export function RequirementAnalysisPage() {
   const { id } = useParams<{ id: string }>();
@@ -39,6 +51,151 @@ export function RequirementAnalysisPage() {
   } | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
+  const [editingReq, setEditingReq] = useState<EditingRequirementState | null>(null);
+  const [savingReq, setSavingReq] = useState(false);
+  const savingReqRef = useRef(false);
+  const [reqError, setReqError] = useState<string | null>(null);
+
+  const startEditRequirement = (next: EditingRequirementState) => {
+    setReqError(null);
+    setEditingReq(next);
+  };
+
+  const cancelEditRequirement = () => {
+    setReqError(null);
+    setEditingReq(null);
+  };
+
+  const handleSaveRequirement = async () => {
+    if (!bundle || !editingReq || savingReqRef.current) return;
+    setReqError(null);
+    if (!editingReq.title.trim()) {
+      setReqError('Title cannot be empty.');
+      return;
+    }
+    if (!editingReq.description.trim()) {
+      setReqError('Description cannot be empty.');
+      return;
+    }
+
+    savingReqRef.current = true;
+    setSavingReq(true);
+    try {
+      const updated = await api.patch<AnalysisBundle['analysis']>(
+        `/analyses/${bundle.analysis.id}/requirements/${editingReq.id}`,
+        {
+          currentClassification: editingReq.currentClassification,
+          targetClassification: editingReq.targetClassification,
+          title: editingReq.title.trim(),
+          description: editingReq.description.trim(),
+          category: editingReq.category.trim() || undefined,
+          priority: editingReq.targetClassification === 'MISSING' ? editingReq.priority : undefined,
+        }
+      );
+      setBundle({ ...bundle, analysis: updated });
+      setEditingReq(null);
+      if (updated.briefSyncStatus === 'MANUAL_OVERRIDE') {
+        toast('Requirement updated (manual brief edits preserved)');
+      } else if (updated.briefSyncStatus === 'FAILED') {
+        toast('Requirement saved, but brief sync failed', 'error');
+      } else {
+        toast('Requirement updated and brief synchronized');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update requirement';
+      setReqError(msg);
+      toast(msg, 'error');
+    } finally {
+      savingReqRef.current = false;
+      setSavingReq(false);
+    }
+  };
+
+  const renderRequirementEditor = () => {
+    if (!editingReq) return null;
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Badge variant="amber">Unsaved changes</Badge>
+          <select
+            aria-label="Requirement classification"
+            value={editingReq.targetClassification}
+            onChange={(e) =>
+              setEditingReq({
+                ...editingReq,
+                targetClassification: e.target.value as RequirementClassification,
+              })
+            }
+            className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink focus:border-brand-500 focus:outline-none"
+          >
+            <option value="CONFIRMED">Confirmed</option>
+            <option value="UNCLEAR">Unclear</option>
+            <option value="MISSING">Missing</option>
+          </select>
+        </div>
+        <div>
+          <label className="block text-[11px] font-medium text-ink-secondary mb-1">
+            Title
+          </label>
+          <input
+            type="text"
+            aria-label="Requirement title"
+            value={editingReq.title}
+            onChange={(e) => setEditingReq({ ...editingReq, title: e.target.value })}
+            className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink focus:border-brand-500 focus:outline-none"
+          />
+        </div>
+        <div>
+          <label className="block text-[11px] font-medium text-ink-secondary mb-1">
+            {editingReq.targetClassification === 'UNCLEAR'
+              ? 'Why Unclear'
+              : editingReq.targetClassification === 'MISSING'
+              ? 'Why It Matters'
+              : 'Description'}
+          </label>
+          <textarea
+            rows={2}
+            aria-label="Requirement description"
+            value={editingReq.description}
+            onChange={(e) => setEditingReq({ ...editingReq, description: e.target.value })}
+            className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink focus:border-brand-500 focus:outline-none"
+          />
+        </div>
+        {editingReq.targetClassification === 'MISSING' && (
+          <div>
+            <label className="block text-[11px] font-medium text-ink-secondary mb-1">
+              Priority
+            </label>
+            <select
+              aria-label="Requirement priority"
+              value={editingReq.priority}
+              onChange={(e) =>
+                setEditingReq({ ...editingReq, priority: e.target.value as PriorityLevel })
+              }
+              className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-ink focus:border-brand-500 focus:outline-none"
+            >
+              <option value="HIGH">HIGH</option>
+              <option value="MEDIUM">MEDIUM</option>
+              <option value="LOW">LOW</option>
+            </select>
+          </div>
+        )}
+        {reqError && (
+          <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-600 dark:text-rose-400">
+            {reqError}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" size="sm" onClick={cancelEditRequirement} disabled={savingReq}>
+            Cancel
+          </Button>
+          <Button size="sm" onClick={() => void handleSaveRequirement()} loading={savingReq}>
+            Save Requirement
+          </Button>
+        </div>
+      </div>
+    );
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -262,32 +419,76 @@ export function RequirementAnalysisPage() {
       <div className="space-y-8">
         {/* A. Confirmed Requirements */}
         <section>
-          <div className="mb-3 flex items-center gap-2">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-emerald-500" />
             <h2 className="text-base font-semibold text-ink">A. Confirmed Requirements</h2>
             <Badge variant="green">{confirmedCount}</Badge>
+            {analysis.aiProvider === 'mock' && (
+              <Badge variant="amber">Demo Mode · Mock AI</Badge>
+            )}
+            {analysis.inputSourceType && analysis.inputSourceType !== 'TEXT' && (
+              <Badge variant="neutral">
+                Source: {analysis.inputSourceType}
+                {analysis.inputFileName ? ` · ${analysis.inputFileName}` : ''}
+              </Badge>
+            )}
+            {analysis.briefSyncStatus === 'SYNCED' && (
+              <Badge variant="green">Brief up to date</Badge>
+            )}
+            {analysis.briefSyncStatus === 'MANUAL_OVERRIDE' && (
+              <Badge variant="amber">Manual brief edits preserved</Badge>
+            )}
+            {analysis.briefSyncStatus === 'FAILED' && (
+              <Badge variant="red">Brief sync failed</Badge>
+            )}
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {analysis.confirmedRequirements.map((req) => (
               <Card key={req.id} className="p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-ink">{req.title}</h3>
-                  <Badge variant="green">Confirmed</Badge>
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
-                  {req.description}
-                </p>
-                <div className="mt-3 rounded-lg border border-line bg-surface-subtle/60 px-3 py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                      Supporting Evidence
-                    </span>
-                    {req.evidenceVerified === false && (
-                      <Badge variant="amber">Unverified quote</Badge>
-                    )}
-                  </div>
-                  <p className="mt-0.5 text-xs italic text-ink-secondary">&ldquo;{req.evidence}&rdquo;</p>
-                </div>
+                {editingReq?.id === req.id && editingReq.currentClassification === 'CONFIRMED' ? (
+                  renderRequirementEditor()
+                ) : (
+                  <>
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-ink">{req.title}</h3>
+                      <div className="flex items-center gap-1.5">
+                        <Badge variant="green">Confirmed</Badge>
+                        <button
+                          type="button"
+                          aria-label={`Edit ${req.title}`}
+                          onClick={() =>
+                            startEditRequirement({
+                              id: req.id,
+                              currentClassification: 'CONFIRMED',
+                              targetClassification: 'CONFIRMED',
+                              title: req.title,
+                              description: req.description,
+                              category: req.category,
+                              priority: 'MEDIUM',
+                            })
+                          }
+                          className="rounded-md p-1 text-ink-muted hover:bg-surface-subtle hover:text-ink"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
+                      {req.description}
+                    </p>
+                    <div className="mt-3 rounded-lg border border-line bg-surface-subtle/60 px-3 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                          Supporting Evidence
+                        </span>
+                        {req.evidenceVerified === false && (
+                          <Badge variant="amber">Unverified quote</Badge>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs italic text-ink-secondary">&ldquo;{req.evidence}&rdquo;</p>
+                    </div>
+                  </>
+                )}
               </Card>
             ))}
           </div>
@@ -305,6 +506,10 @@ export function RequirementAnalysisPage() {
               const isOpen = Boolean(expandedIds[item.id]);
               return (
                 <Card key={item.id} className="p-4">
+                  {editingReq?.id === item.id && editingReq.currentClassification === 'UNCLEAR' ? (
+                    renderRequirementEditor()
+                  ) : (
+                  <>
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -321,18 +526,39 @@ export function RequirementAnalysisPage() {
                         )}
                       </p>
                     </div>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => toggleExpand(item.id)}
-                    >
-                      {isOpen ? 'Hide Details' : 'View Details'}
-                      {isOpen ? (
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-label={`Edit ${item.title}`}
+                        onClick={() =>
+                          startEditRequirement({
+                            id: item.id,
+                            currentClassification: 'UNCLEAR',
+                            targetClassification: 'UNCLEAR',
+                            title: item.title,
+                            description: item.whyUnclear,
+                            category: item.ambiguityCategory,
+                            priority: 'MEDIUM',
+                          })
+                        }
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => toggleExpand(item.id)}
+                      >
+                        {isOpen ? 'Hide Details' : 'View Details'}
+                        {isOpen ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                      </Button>
+                    </div>
                   </div>
 
                   <AnimatePresence initial={false}>
@@ -367,6 +593,8 @@ export function RequirementAnalysisPage() {
                       </motion.div>
                     )}
                   </AnimatePresence>
+                  </>
+                  )}
                 </Card>
               );
             })}
@@ -386,12 +614,36 @@ export function RequirementAnalysisPage() {
               const isOpen = Boolean(expandedIds[key]);
               return (
                 <Card key={item.id} className="p-4 flex flex-col justify-between">
+                  {editingReq?.id === item.id && editingReq.currentClassification === 'MISSING' ? (
+                    renderRequirementEditor()
+                  ) : (
+                  <>
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="text-sm font-semibold text-ink">{item.decision}</h3>
-                      <Badge variant={item.priority === 'HIGH' ? 'red' : 'amber'}>
-                        {item.priority}
-                      </Badge>
+                      <div className="flex items-center gap-1.5">
+                        <Badge variant={item.priority === 'HIGH' ? 'red' : 'amber'}>
+                          {item.priority}
+                        </Badge>
+                        <button
+                          type="button"
+                          aria-label={`Edit ${item.decision}`}
+                          onClick={() =>
+                            startEditRequirement({
+                              id: item.id,
+                              currentClassification: 'MISSING',
+                              targetClassification: 'MISSING',
+                              title: item.decision,
+                              description: item.whyItMatters,
+                              category: item.relevantContext,
+                              priority: item.priority,
+                            })
+                          }
+                          className="rounded-md p-1 text-ink-muted hover:bg-surface-subtle hover:text-ink"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                     <p className="mt-1.5 text-xs text-ink-secondary">{item.whyItMatters}</p>
                   </div>
@@ -422,6 +674,8 @@ export function RequirementAnalysisPage() {
                       </div>
                     )}
                   </div>
+                  </>
+                  )}
                 </Card>
               );
             })}
@@ -500,17 +754,41 @@ export function RequirementAnalysisPage() {
                   <div className="grid gap-4 md:grid-cols-12 md:items-center">
                     {/* Source Decision Node */}
                     <div className="md:col-span-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                          Unresolved Decision
+                          {dep.category || 'Unresolved Decision'}
                         </span>
-                        <Badge variant={dep.severity === 'HIGH' ? 'red' : 'amber'}>
-                          {dep.severity} Impact
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {dep.certainty && (
+                            <Badge
+                              variant={
+                                dep.certainty === 'EXPLICIT'
+                                  ? 'green'
+                                  : dep.certainty === 'CONDITIONAL'
+                                  ? 'neutral'
+                                  : 'amber'
+                              }
+                            >
+                              {dep.certainty === 'EXPLICIT'
+                                ? 'Explicit'
+                                : dep.certainty === 'CONDITIONAL'
+                                ? 'Conditional'
+                                : 'Inferred'}
+                            </Badge>
+                          )}
+                          <Badge variant={dep.severity === 'HIGH' ? 'red' : 'amber'}>
+                            {dep.severity} Impact
+                          </Badge>
+                        </div>
                       </div>
                       <p className="mt-1 text-sm font-semibold text-ink">
                         {dep.unresolvedDecision}
                       </p>
+                      {dep.sourceRequirements && dep.sourceRequirements.length > 0 && (
+                        <p className="mt-1 text-[11px] text-ink-muted">
+                          Triggered by: {dep.sourceRequirements.join(', ')}
+                        </p>
+                      )}
                     </div>
 
                     {/* Connector Arrow */}
