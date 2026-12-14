@@ -499,7 +499,7 @@ export function RequirementAnalysisPage() {
             <h2 className="text-base font-semibold text-ink">A. Confirmed Requirements</h2>
             <Badge variant="green">{confirmedCount}</Badge>
             {analysis.aiProvider === 'mock' && (
-              <Badge variant="amber">Demo Mode · Mock AI</Badge>
+              <Badge variant="amber">Offline Mock AI</Badge>
             )}
             {analysis.inputSourceType && analysis.inputSourceType !== 'TEXT' && (
               <Badge variant="neutral">

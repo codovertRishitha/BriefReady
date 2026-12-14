@@ -15,7 +15,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -40,6 +40,64 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+
+  const helpContainerRef = useRef<HTMLDivElement>(null);
+  const helpTriggerRef = useRef<HTMLButtonElement>(null);
+  const profileContainerRef = useRef<HTMLDivElement>(null);
+  const profileTriggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!helpOpen && !profileOpen) return;
+
+    const activeContainer = helpOpen ? helpContainerRef.current : profileContainerRef.current;
+    const activeTrigger = helpOpen ? helpTriggerRef.current : profileTriggerRef.current;
+
+    const closeAll = (restoreFocus: boolean) => {
+      setHelpOpen(false);
+      setProfileOpen(false);
+      if (restoreFocus) {
+        requestAnimationFrame(() => activeTrigger?.focus());
+      }
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (activeContainer && !activeContainer.contains(e.target as Node)) {
+        closeAll(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeAll(true);
+        return;
+      }
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+        const items = activeContainer?.querySelectorAll<HTMLElement>('[role="menuitem"]');
+        if (!items || items.length === 0) return;
+        e.preventDefault();
+        const list = Array.from(items);
+        const currentIndex = list.indexOf(document.activeElement as HTMLElement);
+        let nextIndex = 0;
+        if (e.key === 'ArrowDown') {
+          nextIndex = currentIndex >= 0 ? (currentIndex + 1) % list.length : 0;
+        } else if (e.key === 'ArrowUp') {
+          nextIndex = currentIndex >= 0 ? (currentIndex - 1 + list.length) % list.length : list.length - 1;
+        } else if (e.key === 'End') {
+          nextIndex = list.length - 1;
+        }
+        list[nextIndex]?.focus();
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [helpOpen, profileOpen]);
 
   const tour = useOptionalTour();
   const tourState = tour?.tourState ?? {
@@ -175,30 +233,30 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
               {actions}
 
               {/* Help -> Product Tour Menu */}
-              <div className="relative" data-tour="help-menu">
+              <div ref={helpContainerRef} className="relative" data-tour="help-menu">
                 <button
+                  ref={helpTriggerRef}
                   type="button"
-                  onClick={() => setHelpOpen((o) => !o)}
+                  onClick={() => {
+                    setProfileOpen(false);
+                    setHelpOpen((o) => !o);
+                  }}
                   aria-label="Help and Product Tour"
                   title="Help & Product Tour"
+                  aria-haspopup="menu"
                   aria-expanded={helpOpen}
-                  className="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface-elevated px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-subtle hover:text-ink"
+                  className="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface-elevated px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-subtle hover:text-ink active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
                 >
                   <HelpCircle className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Help</span>
                 </button>
 
                 {helpOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-10"
-                      onClick={() => setHelpOpen(false)}
-                    />
-                    <div
-                      role="menu"
-                      aria-label="Product Tour menu"
-                      className="absolute right-0 z-20 mt-2 w-64 rounded-xl border border-line bg-surface-elevated p-1.5 shadow-card text-xs"
-                    >
+                  <div
+                    role="menu"
+                    aria-label="Product Tour menu"
+                    className="absolute right-0 z-40 mt-2 w-64 rounded-xl border border-line bg-surface-elevated p-1.5 shadow-card text-xs"
+                  >
                       <div className="border-b border-line px-2.5 py-2">
                         <p className="font-semibold text-ink">Product Tour</p>
                         <p className="text-[11px] text-ink-muted">
@@ -214,7 +272,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                             setHelpOpen(false);
                             tour?.continueTutorial();
                           }}
-                          className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-brand-600 hover:bg-surface-subtle dark:text-brand-400"
+                          className="mt-1 flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-brand-600 hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-none dark:text-brand-400"
                         >
                           <Play className="h-3.5 w-3.5" />
                           Resume Tour (Step {tourState.currentStep}/12)
@@ -228,7 +286,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                           setHelpOpen(false);
                           tour?.replayFullTour();
                         }}
-                        className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ink-secondary hover:bg-surface-subtle hover:text-ink"
+                        className="mt-1 flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ink-secondary hover:bg-surface-subtle hover:text-ink focus-visible:bg-surface-subtle focus-visible:text-ink focus-visible:outline-none"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
                         Replay Full Product Tour
@@ -253,7 +311,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                                   tour?.startChapter(ch.chapter);
                                 }
                               }}
-                              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-ink-secondary hover:bg-surface-subtle hover:text-ink"
+                              className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-ink-secondary hover:bg-surface-subtle hover:text-ink focus-visible:bg-surface-subtle focus-visible:text-ink focus-visible:outline-none"
                             >
                               <span className="truncate">
                                 {ch.chapter}. {ch.title}
@@ -265,8 +323,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                           );
                         })}
                       </div>
-                    </div>
-                  </>
+                  </div>
                 )}
               </div>
 
@@ -284,11 +341,18 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                 )}
               </button>
 
-              <div className="relative">
+              <div ref={profileContainerRef} className="relative">
                 <button
+                  ref={profileTriggerRef}
                   type="button"
-                  onClick={() => setProfileOpen((o) => !o)}
-                  className="flex items-center gap-2 rounded-lg border border-line bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-subtle"
+                  onClick={() => {
+                    setHelpOpen(false);
+                    setProfileOpen((o) => !o);
+                  }}
+                  aria-label="Account menu"
+                  aria-haspopup="menu"
+                  aria-expanded={profileOpen}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-subtle active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
                 >
                   <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white">
                     {user?.name?.charAt(0).toUpperCase() || 'U'}
@@ -298,37 +362,37 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                 </button>
 
                 {profileOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-10"
-                      onClick={() => setProfileOpen(false)}
-                    />
-                    <div className="absolute right-0 z-20 mt-2 w-52 rounded-xl border border-line bg-surface-elevated p-1.5 shadow-card">
+                  <div
+                    role="menu"
+                    aria-label="Account menu"
+                    className="absolute right-0 z-40 mt-2 w-52 rounded-xl border border-line bg-surface-elevated p-1.5 shadow-card"
+                  >
                       <div className="border-b border-line px-2.5 py-2">
                         <p className="truncate text-xs font-semibold text-ink">{user?.name}</p>
                         <p className="truncate text-[11px] text-ink-muted">{user?.email}</p>
                       </div>
                       <Link
                         to="/settings"
+                        role="menuitem"
                         onClick={() => setProfileOpen(false)}
-                        className="mt-1 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-ink-secondary hover:bg-surface-subtle hover:text-ink"
+                        className="mt-1 flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-ink-secondary hover:bg-surface-subtle hover:text-ink focus-visible:bg-surface-subtle focus-visible:text-ink focus-visible:outline-none"
                       >
                         <Settings className="h-3.5 w-3.5" />
                         Settings & Theme
                       </Link>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           setProfileOpen(false);
                           void handleLogout();
                         }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-500/10 focus-visible:bg-rose-500/10 focus-visible:outline-none dark:text-rose-400"
                       >
                         <LogOut className="h-3.5 w-3.5" />
                         Sign out
                       </button>
-                    </div>
-                  </>
+                  </div>
                 )}
               </div>
             </div>

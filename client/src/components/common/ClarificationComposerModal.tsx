@@ -212,7 +212,7 @@ export function ClarificationComposerModal({
 
   const handleOpenInGmail = () => {
     setError(null);
-    setGmailNotice(null);
+    setGmailNotice('Opening Gmail compose...');
 
     const opened = openGmailComposeWindow(gmailResult.url);
     if (!opened) {
@@ -424,6 +424,10 @@ export function ClarificationComposerModal({
                 </span>
               </div>
             )}
+
+            <div className="rounded-lg border border-line bg-surface-subtle/60 px-3 py-2 text-[11px] leading-relaxed text-ink-secondary">
+              Gmail opens in a new tab using the Google account currently signed into your browser. Review and edit the prepared message, then send it from Gmail — BriefReady never sends emails automatically. For judging, sign into the supplied Google account in this browser before opening Gmail.
+            </div>
           </div>
         </div>
       )}

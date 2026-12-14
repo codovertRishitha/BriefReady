@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, CheckCircle2, ChevronUp, Play, RotateCcw, Sparkles, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTour } from '../../contexts/TourContext';
 import { getChapterDef, TOUR_CHAPTERS, TOUR_STEPS } from '../../tour/tourConfig';
 import { Badge, Button } from '../ui/Primitives';
@@ -36,50 +36,76 @@ export function SpotlightOverlay() {
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null);
   const [targetMissing, setTargetMissing] = useState(false);
   const [continueMenuOpen, setContinueMenuOpen] = useState(false);
+  const rafRef = useRef<number | null>(null);
+  const observedElRef = useRef<HTMLElement | null>(null);
 
-  const measureTarget = useCallback(() => {
-    if (!isOverlayOpen || emptyAnalysisNotice) {
-      setTargetRect(null);
-      return true;
-    }
-    const el = document.querySelector(`[data-tour="${activeStep.target}"]`) as HTMLElement | null;
-    if (!el) {
-      return false;
-    }
-    if (typeof el.scrollIntoView === 'function') {
-      const prefersReduced =
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      el.scrollIntoView({ block: 'nearest', behavior: prefersReduced ? 'auto' : 'smooth' });
-    }
-    const rect = el.getBoundingClientRect();
-    setTargetRect({
-      top: rect.top,
-      left: rect.left,
-      width: rect.width,
-      height: rect.height,
-    });
-    setTargetMissing(false);
-    return true;
-  }, [isOverlayOpen, emptyAnalysisNotice, activeStep.target]);
+  const measureTarget = useCallback(
+    (shouldScroll = false): HTMLElement | null => {
+      if (!isOverlayOpen || emptyAnalysisNotice) {
+        setTargetRect(null);
+        return null;
+      }
+      const el = document.querySelector(`[data-tour="${activeStep.target}"]`) as HTMLElement | null;
+      if (!el) {
+        return null;
+      }
 
-  // Bounded target lookup after route transitions
+      if (shouldScroll && typeof el.scrollIntoView === 'function') {
+        const prefersReduced =
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el.scrollIntoView({ block: 'nearest', behavior: prefersReduced ? 'auto' : 'smooth' });
+      }
+
+      const rect = el.getBoundingClientRect();
+      setTargetRect((prev) => {
+        if (
+          prev &&
+          Math.abs(prev.top - rect.top) < 0.5 &&
+          Math.abs(prev.left - rect.left) < 0.5 &&
+          Math.abs(prev.width - rect.width) < 0.5 &&
+          Math.abs(prev.height - rect.height) < 0.5
+        ) {
+          return prev;
+        }
+        return {
+          top: rect.top,
+          left: rect.left,
+          width: rect.width,
+          height: rect.height,
+        };
+      });
+      setTargetMissing(false);
+      return el;
+    },
+    [isOverlayOpen, emptyAnalysisNotice, activeStep.target]
+  );
+
+  // Bounded target lookup after route transitions (scrolls into view once per step)
   useEffect(() => {
     if (!isOverlayOpen || emptyAnalysisNotice) {
+      observedElRef.current = null;
       setTargetRect(null);
       setTargetMissing(false);
       return;
     }
 
     setTargetMissing(false);
-    if (measureTarget()) return;
+    const found = measureTarget(true);
+    if (found) {
+      observedElRef.current = found;
+      return;
+    }
 
     let attempts = 0;
     const interval = window.setInterval(() => {
       attempts += 1;
-      if (measureTarget()) {
+      const el = measureTarget(true);
+      if (el) {
+        observedElRef.current = el;
         window.clearInterval(interval);
       } else if (attempts >= 16) {
+        observedElRef.current = null;
         window.clearInterval(interval);
         setTargetRect(null);
         setTargetMissing(true);
@@ -89,17 +115,46 @@ export function SpotlightOverlay() {
     return () => window.clearInterval(interval);
   }, [isOverlayOpen, emptyAnalysisNotice, activeStep.step, measureTarget]);
 
-  // Recalculate position on viewport resize or scroll
+  // Keep spotlight synchronized via rAF on scroll (including nested scroll containers), resize, and target layout changes
   useEffect(() => {
-    if (!isOverlayOpen) return;
-    const onUpdate = () => void measureTarget();
-    window.addEventListener('resize', onUpdate);
-    window.addEventListener('scroll', onUpdate, true);
-    return () => {
-      window.removeEventListener('resize', onUpdate);
-      window.removeEventListener('scroll', onUpdate, true);
+    if (!isOverlayOpen || emptyAnalysisNotice) return;
+
+    const scheduleMeasure = () => {
+      if (rafRef.current !== null) return;
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = null;
+        measureTarget(false);
+      });
     };
-  }, [isOverlayOpen, measureTarget]);
+
+    window.addEventListener('resize', scheduleMeasure);
+    window.addEventListener('orientationchange', scheduleMeasure);
+    window.addEventListener('scroll', scheduleMeasure, { capture: true, passive: true });
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      const el =
+        observedElRef.current ??
+        (document.querySelector(`[data-tour="${activeStep.target}"]`) as HTMLElement | null);
+      if (el) {
+        resizeObserver = new ResizeObserver(scheduleMeasure);
+        resizeObserver.observe(el);
+      }
+    }
+
+    return () => {
+      window.removeEventListener('resize', scheduleMeasure);
+      window.removeEventListener('orientationchange', scheduleMeasure);
+      window.removeEventListener('scroll', scheduleMeasure, true);
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      }
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [isOverlayOpen, emptyAnalysisNotice, activeStep.target, activeStep.step, measureTarget]);
 
   // Escape closes/pauses overlay
   useEffect(() => {
@@ -260,7 +315,7 @@ export function SpotlightOverlay() {
           {targetRect && (
             <div
               aria-hidden="true"
-              className="fixed rounded-xl ring-2 ring-brand-500 shadow-[0_0_0_9999px_rgba(2,6,23,0.45)] pointer-events-none transition-all duration-150"
+              className="fixed rounded-xl ring-2 ring-brand-500 shadow-[0_0_0_9999px_rgba(2,6,23,0.45)] pointer-events-none"
               style={{
                 top: Math.max(0, targetRect.top - 4),
                 left: Math.max(0, targetRect.left - 4),

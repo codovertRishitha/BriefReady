@@ -124,6 +124,17 @@ export function openGmailComposeWindow(url: string): boolean {
       // Ignore if environment forbids mutating opener
     }
     try {
+      if (win.document) {
+        win.document.title = 'Opening Gmail compose...';
+        if (win.document.body) {
+          win.document.body.innerHTML =
+            '<p style="font-family:system-ui,-apple-system,sans-serif;padding:24px;color:#475569;font-size:14px;">Opening Gmail compose...</p>';
+        }
+      }
+    } catch {
+      // Ignore if environment forbids writing to intermediate document
+    }
+    try {
       win.location.replace(url);
     } catch {
       win.location.href = url;

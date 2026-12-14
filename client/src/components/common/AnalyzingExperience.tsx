@@ -32,7 +32,7 @@ const STAGES = [
   'Generating clarification questions & scope...',
 ];
 
-export function AnalyzingExperience() {
+export function AnalyzingExperience({ modelLabel }: { modelLabel?: string }) {
   const [stageIndex, setStageIndex] = useState(0);
   const [score, setScore] = useState(0);
   const [streak, setStreak] = useState(0);
@@ -96,7 +96,9 @@ export function AnalyzingExperience() {
             <Sparkles className="h-4 w-4" />
           </motion.div>
           <div>
-            <h3 className="text-sm font-semibold text-ink">Gemini is analyzing your brief...</h3>
+            <h3 className="text-sm font-semibold text-ink">
+              {modelLabel ? `${modelLabel} is analyzing your brief...` : 'AI is analyzing your brief...'}
+            </h3>
             <AnimatePresence mode="wait">
               <motion.p
                 key={stageIndex}

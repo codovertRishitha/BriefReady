@@ -1,4 +1,4 @@
-import { ArrowRight, Lock, Mail, Moon, Sparkles, Sun, User as UserIcon } from 'lucide-react';
+import { ArrowRight, Check, Copy, Info, Lock, Mail, Moon, Sparkles, Sun, User as UserIcon } from 'lucide-react';
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
@@ -64,7 +64,13 @@ function AuthShell({
   );
 }
 
-export function LoginPage() {
+export function LoginPage({
+  judgeAccessEmail,
+  judgeAccessPassword,
+}: {
+  judgeAccessEmail?: string;
+  judgeAccessPassword?: string;
+} = {}) {
   const { login } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -73,6 +79,23 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const viteEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  const judgeEmail = (judgeAccessEmail ?? viteEnv?.VITE_JUDGE_ACCESS_EMAIL ?? '').trim();
+  const judgePassword = (judgeAccessPassword ?? viteEnv?.VITE_JUDGE_ACCESS_PASSWORD ?? '').trim();
+  const hasJudgeCreds = Boolean(judgeEmail && judgePassword);
+  const [copiedField, setCopiedField] = useState<'email' | 'password' | null>(null);
+
+  const handleCopyJudgeField = async (value: string, field: 'email' | 'password') => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      toast(`Judge ${field} copied to clipboard`);
+      window.setTimeout(() => setCopiedField((prev) => (prev === field ? null : prev)), 1500);
+    } catch {
+      toast(`Copy failed — please select and copy the ${field} manually`, 'error');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -153,6 +176,85 @@ export function LoginPage() {
           </Link>
         </p>
       </form>
+
+      {/* Judge Access & Browser Session Guidance */}
+      <div className="mt-6 rounded-xl border border-brand-500/25 bg-brand-500/5 p-4 text-xs">
+        <div className="flex items-center gap-2 font-semibold text-ink">
+          <Info className="h-4 w-4 text-brand-500 shrink-0" />
+          <span>Judge Access</span>
+        </div>
+        <p className="mt-1.5 leading-relaxed text-ink-secondary">
+          Hackathon judges should sign in with the dedicated judge account rather than creating a new account.
+        </p>
+
+        {hasJudgeCreds ? (
+          <div className="mt-3 space-y-2 rounded-lg border border-line bg-surface p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="block text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+                  Judge Email
+                </span>
+                <span className="block truncate font-mono text-xs text-ink">{judgeEmail}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopyJudgeField(judgeEmail, 'email')}
+                aria-label="Copy judge email"
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-line bg-surface-elevated px-2 py-1 text-[11px] font-medium text-ink-secondary hover:bg-surface-subtle hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+              >
+                {copiedField === 'email' ? (
+                  <Check className="h-3 w-3 text-emerald-500" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+                Copy
+              </button>
+            </div>
+            <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
+              <div className="min-w-0">
+                <span className="block text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+                  Judge Password
+                </span>
+                <span className="block truncate font-mono text-xs text-ink">{judgePassword}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopyJudgeField(judgePassword, 'password')}
+                aria-label="Copy judge password"
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-line bg-surface-elevated px-2 py-1 text-[11px] font-medium text-ink-secondary hover:bg-surface-subtle hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+              >
+                {copiedField === 'password' ? (
+                  <Check className="h-3 w-3 text-emerald-500" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+                Copy
+              </button>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="mt-1 w-full"
+              onClick={() => {
+                setEmail(judgeEmail);
+                setPassword(judgePassword);
+                setError(null);
+              }}
+            >
+              Fill Judge Credentials
+            </Button>
+          </div>
+        ) : (
+          <p className="mt-2 rounded-lg border border-line bg-surface px-3 py-2 text-[11px] text-ink-secondary">
+            Sign in using the judge email and password supplied by the team.
+          </p>
+        )}
+
+        <p className="mt-3 border-t border-line pt-2.5 text-[11px] leading-relaxed text-ink-muted">
+          For the Gmail clarification workflow, sign into the Google account supplied for judging in this browser. BriefReady will open the prepared message using that existing Google session.
+        </p>
+      </div>
     </AuthShell>
   );
 }
@@ -289,6 +391,14 @@ export function RegisterPage() {
             Sign in
           </Link>
         </p>
+
+        <div className="rounded-lg border border-brand-500/20 bg-brand-500/5 px-3 py-2.5 text-center text-[11px] text-ink-secondary">
+          Already have a judge account?{' '}
+          <Link to="/login" className="font-medium text-brand-600 hover:underline dark:text-brand-400">
+            Sign in using the credentials supplied by the team
+          </Link>
+          .
+        </div>
       </form>
     </AuthShell>
   );

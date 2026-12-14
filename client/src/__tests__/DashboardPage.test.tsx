@@ -53,7 +53,7 @@ describe('DashboardPage', () => {
     );
 
     await waitFor(() => expect(getSpy).toHaveBeenCalledWith('/analyses?sort=updated'));
-    expect(screen.queryByText(/Demo Mode · Mock AI/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Offline Mock AI/i)).not.toBeInTheDocument();
 
     const submitBtn = screen.getByRole('button', { name: /analyze request/i });
     await user.click(submitBtn);
@@ -71,7 +71,7 @@ describe('DashboardPage', () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/analyses/a1/requirements'));
   });
 
-  it('displays Demo Mode indicator when backend reports aiProvider: mock', async () => {
+  it('displays Offline Mock AI indicator when backend reports aiProvider: mock', async () => {
     vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
       if (path === '/health') return { status: 'ok', aiProvider: 'mock' };
       return [];
@@ -86,7 +86,7 @@ describe('DashboardPage', () => {
     );
 
     await waitFor(() =>
-      expect(screen.getByText(/Demo Mode · Mock AI/i)).toBeInTheDocument()
+      expect(screen.getByText(/Offline Mock AI/i)).toBeInTheDocument()
     );
   });
 
