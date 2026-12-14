@@ -7,10 +7,7 @@ import {
   callAsiOneStructured,
 } from '../../src/evaluation/asiOneAdapter';
 import { zodToAsiStrictJsonSchema } from '../../src/evaluation/asiOneSchemaConverter';
-import {
-  emailDraftSchema,
-  slackDraftSchema,
-} from '../../src/services/ai/composerService';
+import { emailDraftSchema } from '../../src/services/ai/composerService';
 import { aiQuestionsAndScopeSchema } from '../../src/services/ai/questionsAndScopeService';
 import { aiRequirementResponseSchema } from '../../src/services/ai/requirementAnalysisService';
 
@@ -27,7 +24,6 @@ describe('ASI:One Schema Converter', () => {
       aiRequirementResponseSchema,
       aiQuestionsAndScopeSchema,
       emailDraftSchema,
-      slackDraftSchema,
     ]) {
       const converted = zodToAsiStrictJsonSchema(schema);
       expect(converted.type).toBe('object');

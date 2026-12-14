@@ -85,4 +85,6 @@ const userSettingsSchema = new Schema<IUserSettings>(
   }
 );
 
-export const UserSettings = mongoose.model<IUserSettings>('UserSettings', userSettingsSchema);
+export const UserSettings =
+  (mongoose.models.UserSettings as mongoose.Model<IUserSettings> | undefined) ||
+  mongoose.model<IUserSettings>('UserSettings', userSettingsSchema);

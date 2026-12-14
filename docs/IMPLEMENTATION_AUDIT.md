@@ -1453,3 +1453,54 @@ flowchart LR
   - `npm.cmd run typecheck`: **PASS**
   - `npm.cmd run build`: **PASS** (`tsc -b && vite build`)
   - `src/__tests__/ProductTour.test.tsx`: **PASS** (5/5 — 4 chapters / 12 steps Phase 5 accuracy, first-login auto-launch & persistence, chapter-end pause + `Continue Tutorial` pill + non-destructive chapter review, empty-analysis notice with zero fake data/AI calls, cross-route navigation + `Skip Tutorial`)
+
+---
+
+## 43. Final Integrated Regression, Security Review & Deployment Readiness
+
+### 43.1 Git State & Defects Fixed During Phase 7
+- **Starting state:** Branch `kavish` (`ahead 8` relative to `origin/kavish`), HEAD `5a48d72` (`feat: add 4-chapter 12-step guided product tour with user-scoped persistence`), clean working tree.
+- **Defects discovered and fixed:**
+  1. **`server/src/controllers/composerController.ts`**: Removed unused `NotFoundError` import causing `npm run lint` to fail.
+  2. **`server/src/models/UserSettings.ts`**: Guarded Mongoose model registration with `mongoose.models.UserSettings || mongoose.model(...)` to prevent `OverwriteModelError` when Vitest resets modules in `tests/unit/aiProvider.test.ts`.
+  3. **`server/tests/unit/asiOneAdapter.test.ts`**: Removed stale `slackDraftSchema` import/reference left over after Milestone 1 Slack removal.
+  4. **`client/src/contexts/TourContext.tsx` & `client/src/components/layout/AppShell.tsx`**:
+     - Exported `useOptionalTour()` for `AppShell` so isolated page unit tests without `<TourProvider>` do not crash.
+     - Fixed a real-browser E2E-discovered auto-launch bug in `TourContext.tsx`: when a newly registered/logged-in user transitioned from `/register` or `/login` to `/dashboard`, the effect previously marked `autoStartedUserIdRef.current = user.id` while still on `/register`, preventing the tour from auto-launching on `/dashboard`.
+     - Added `overflow-x-hidden` on `AppShell`'s root flex container to eliminate horizontal overflow at `320×568` narrow-mobile viewports.
+  5. **E2E & Client Test Alignment (`client/e2e/full.spec.ts`, `client/e2e/smoke.spec.ts`, `client/e2e/upload.spec.ts`, `client/src/__tests__/ClarificationScopePage.test.tsx`)**:
+     - Updated tests for the Phase 5 3-stage workflow (`/analyses/:id/brief`, `2. Clarification & Scope`, `Edit Markdown` tab, `FinalBriefPage` Preview/Edit toggle) and Phase 6 auto-launched Product Tour, plus added responsive Playwright checks across `1280×720`, `768×1024`, `390×844`, and `320×568`.
+
+### 43.2 Final Verification Results
+All database-backed tests ran strictly against the isolated local Docker MongoDB instance (`mongodb://127.0.0.1:27017/briefready_test`). Production Atlas was never accessed.
+
+- **Server (`D:\BriefsReady\BriefReady\server`):**
+  - `npm.cmd run lint`: **PASS** (0 errors, 0 warnings)
+  - `npm.cmd run typecheck`: **PASS**
+  - `npm.cmd run build`: **PASS**
+  - `npx.cmd vitest run --fileParallelism=false --testTimeout=90000`: **PASS (23/23 files, 91/91 tests)**
+- **Client (`D:\BriefsReady\BriefReady\client`):**
+  - `npm.cmd run lint`: **PASS** (0 errors, 6 pre-existing `react-refresh/only-export-components` warnings)
+  - `npm.cmd run typecheck`: **PASS**
+  - `npm.cmd run build` (`tsc -b && vite build`): **PASS**
+  - `npx.cmd vitest run --fileParallelism=false --pool=forks`: **PASS (12/12 files, 36/36 tests)**
+- **Playwright Real-Browser E2E (`client/e2e`, Chromium, `AI_PROVIDER=mock`):**
+  - `npx.cmd playwright test`: **PASS (7/7 tests in 43.2s)**
+  - Covered: `full.spec.ts` (Product Tour auto-launch & chapter completion, 3-stage navigation, requirement edit & sync, clarification resolve, Gmail Composer modal, Share Link creation/guest view/revocation, Final Brief Preview/Edit Markdown, Project Collaboration Discussion & Decisions tabs, logout & protected-route redirect), responsive viewport checks (`1280×720`, `768×1024`, `390×844`, `320×568` — zero horizontal overflow, tour dialog & Workspaces modal fit cleanly, `Escape` dismissal), `smoke.spec.ts`, and `upload.spec.ts`.
+
+### 43.3 Security Review Summary
+- **Route Authentication & Object-Level Authorization:** Verified `router.use(requireAuth)` on `analysisRoutes.ts`, `contactsRoutes.ts`, `settingsRoutes.ts`, `workspaceRoutes.ts`, and `workspacesRoutes.ts`, `requireAuth` on `/api/auth/me`, and intentional public token-gated read-only access on `shareRoutes.ts`. Two-tier workspace/project isolation (`WORKSPACE_OWNER`/`WORKSPACE_ADMIN` cannot bypass project access) and private recent-recipient isolation are verified by integration tests.
+- **XSS / Unsafe HTML:** Verified 0 occurrences of `dangerouslySetInnerHTML`, `innerHTML`, or `eval(` in `client/src`. `MarkdownPreview` renders safe React elements (`Phase5Ux.test.tsx`).
+- **AI & Secrets:** Verified no automatic fallback between `asi1` and `gemini` (`503 AI_NOT_CONFIGURED` when key missing), `NODE_ENV=production` blocks `AI_PROVIDER=mock`, and no server secrets are exposed to the client bundle.
+- **Dependency Advisories (`npm audit --omit=dev`, non-mutating):**
+  - **Server:** `mongodb` transitive via `mongoose@8.9.5` (2 critical, 1 high — upstream fix requires major `mongoose@9.13.4`); `zod <4.6.6` (1 high — upstream fix requires major `zod@4.6.7`).
+  - **Client:** `zod <4.6.6` (1 high — upstream fix requires major `zod@4.6.7`).
+  - Major-version dependency upgrades were intentionally deferred per Phase 7 rules and should be evaluated post-release.
+
+### 43.4 Deployment Readiness & Manual Production Steps
+- **Render (`render.yaml`):** `rootDir: server`, `buildCommand: npm ci && npm run build`, `startCommand: npm start`, `healthCheckPath: /api/health`, `PORT=5500`, `NODE_ENV=production`, `TRUST_PROXY_HOPS=1`, `AI_PROVIDER=asi1`, `ASI_ONE_MODEL=asi1-mini`, `GEMINI_MODEL=gemini-3.5-flash-lite`, secrets (`MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL`, `CLIENT_URL_PATTERN`, `ASI_ONE_API_KEY`, `GEMINI_API_KEY`) managed in Render dashboard.
+- **Database Scripts (Run Manually Against Production Atlas in Order):**
+  1. `npm run db:migrate-roles` (dry-run default) → inspect counts → `npm run db:migrate-roles -- --apply` (migrates legacy `OWNER`→`PROJECT_OWNER`, `TEAM_MEMBER`→`EDITOR`, `CLIENT`→`CLIENT_REVIEWER`).
+  2. `npm run db:indexes` (`server/src/scripts/createIndexes.ts`, connects with `autoIndex: false` and calls idempotent `model.createIndexes()` across all 17 models; never drops or syncs indexes).
+- **Manual Production Blockers (Not Executed Locally):**
+  - User does not currently have MongoDB Atlas access; therefore `db:migrate-roles`, `db:indexes`, and verifying historical production `ASI_ONE_MODEL` values in Atlas remain manual pre-deployment steps.

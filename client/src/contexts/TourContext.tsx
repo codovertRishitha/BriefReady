@@ -104,7 +104,11 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
     if (autoStartedUserIdRef.current === user.id) return;
 
     const pt = settings.productTour ?? DEFAULT_TOUR;
-    if (pt.status === 'not_started' && !pt.hasSeen && location.pathname === '/dashboard') {
+    if (pt.status === 'not_started' && !pt.hasSeen) {
+      if (location.pathname !== '/dashboard') {
+        // Wait until navigation reaches /dashboard without marking auto-start as done
+        return;
+      }
       const checkReady = () => {
         const el = document.querySelector('[data-tour="sidebar-nav"]');
         if (el) {
@@ -132,6 +136,7 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
         }, 120);
         return () => window.clearInterval(timer);
       }
+      return;
     }
 
     // Restore unfinished active tour if user refreshed mid-step (never auto-advance past chapter pause)
@@ -440,6 +445,10 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
       <span className="sr-only" data-tour-total-steps={TOUR_STEPS.length} />
     </TourContext.Provider>
   );
+}
+
+export function useOptionalTour(): TourContextValue | null {
+  return useContext(TourContext) ?? null;
 }
 
 export function useTour(): TourContextValue {

@@ -20,7 +20,7 @@ import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
-import { useTour } from '../../contexts/TourContext';
+import { useOptionalTour } from '../../contexts/TourContext';
 import { TOUR_CHAPTERS } from '../../tour/tourConfig';
 import { cn } from '../ui/Primitives';
 
@@ -41,13 +41,14 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   const [profileOpen, setProfileOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
-  const {
-    tourState,
-    continueTutorial,
-    replayFullTour,
-    startChapter,
-    reviewCompletedChapter,
-  } = useTour();
+  const tour = useOptionalTour();
+  const tourState = tour?.tourState ?? {
+    hasSeen: false,
+    status: 'not_started' as const,
+    currentChapter: 1,
+    currentStep: 1,
+    completedChapters: [],
+  };
 
   const handleLogout = async () => {
     await logout();
@@ -122,7 +123,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   );
 
   return (
-    <div className="min-h-screen bg-surface text-ink flex">
+    <div className="min-h-screen bg-surface text-ink flex overflow-x-hidden">
       {/* Desktop Sidebar */}
       <aside className="hidden w-64 shrink-0 border-r border-line bg-surface-elevated/90 backdrop-blur-sm lg:block">
         <div className="sticky top-0 h-screen">
@@ -211,7 +212,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                           role="menuitem"
                           onClick={() => {
                             setHelpOpen(false);
-                            continueTutorial();
+                            tour?.continueTutorial();
                           }}
                           className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-brand-600 hover:bg-surface-subtle dark:text-brand-400"
                         >
@@ -225,7 +226,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                         role="menuitem"
                         onClick={() => {
                           setHelpOpen(false);
-                          replayFullTour();
+                          tour?.replayFullTour();
                         }}
                         className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ink-secondary hover:bg-surface-subtle hover:text-ink"
                       >
@@ -247,9 +248,9 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                               onClick={() => {
                                 setHelpOpen(false);
                                 if (done) {
-                                  reviewCompletedChapter(ch.chapter);
+                                  tour?.reviewCompletedChapter(ch.chapter);
                                 } else {
-                                  startChapter(ch.chapter);
+                                  tour?.startChapter(ch.chapter);
                                 }
                               }}
                               className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-ink-secondary hover:bg-surface-subtle hover:text-ink"

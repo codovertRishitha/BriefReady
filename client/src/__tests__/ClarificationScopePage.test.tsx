@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../contexts/ToastContext';
 import { api } from '../lib/api';
-import { ClarificationScopePage } from '../pages/ClarificationScopePage';
+import { FinalBriefPage } from '../pages/FinalBriefPage';
 
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: () => ({
@@ -105,19 +105,16 @@ describe('ClarificationScopePage', () => {
 
     const user = userEvent.setup();
     render(
-      <MemoryRouter initialEntries={['/analyses/a1/clarification']}>
+      <MemoryRouter initialEntries={['/analyses/a1/brief']}>
         <ToastProvider>
           <Routes>
-            <Route path="/analyses/:id/clarification" element={<ClarificationScopePage />} />
+            <Route path="/analyses/:id/brief" element={<FinalBriefPage />} />
           </Routes>
         </ToastProvider>
       </MemoryRouter>
     );
 
-    await waitFor(() =>
-      expect(screen.getByText('Which currencies are supported?')).toBeInTheDocument()
-    );
-    expect(screen.getByText('Brief up to date')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Brief up to date')).toBeInTheDocument());
 
     // Regenerate calls server brief sync endpoint
     await user.click(screen.getByRole('button', { name: /regenerate brief/i }));
@@ -125,7 +122,8 @@ describe('ClarificationScopePage', () => {
       expect(postSpy).toHaveBeenCalledWith('/analyses/a1/brief/sync', { force: true })
     );
 
-    // Manual edit sets manual override protection and saves with flag
+    // Switch to Edit Markdown and set manual override protection
+    await user.click(screen.getByRole('tab', { name: /edit markdown/i }));
     const editor = screen.getByLabelText(/editable final project brief/i);
     await user.clear(editor);
     await user.type(editor, '# Manual Edit');
@@ -161,10 +159,10 @@ describe('ClarificationScopePage', () => {
 
     const user = userEvent.setup();
     render(
-      <MemoryRouter initialEntries={['/analyses/a1/clarification']}>
+      <MemoryRouter initialEntries={['/analyses/a1/brief']}>
         <ToastProvider>
           <Routes>
-            <Route path="/analyses/:id/clarification" element={<ClarificationScopePage />} />
+            <Route path="/analyses/:id/brief" element={<FinalBriefPage />} />
           </Routes>
         </ToastProvider>
       </MemoryRouter>

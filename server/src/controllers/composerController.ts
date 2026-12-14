@@ -8,7 +8,7 @@ import {
 } from '../services/ai/composerService';
 import { resolveAnalysisEffectiveModel } from '../services/ai/modelRegistry';
 import { resolveAnalysisAccess } from '../services/collaborationAuthService';
-import { BadRequestError, ForbiddenError, NotFoundError } from '../utils/errors';
+import { BadRequestError, ForbiddenError } from '../utils/errors';
 
 export async function composeClarification(
   req: AuthenticatedRequest,
