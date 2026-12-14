@@ -17,7 +17,7 @@ From the repository root (`BriefReady/`):
 docker compose up -d
 ```
 
-[docker-compose.yml](docker-compose.yml) starts `briefready-mongodb` (`mongo:8.0`) on `127.0.0.1:27017` with persistent volume `briefready_mongo_data`.
+[docker-compose.yml](../docker-compose.yml) starts `briefready-mongodb` (`mongo:8.0`) on `127.0.0.1:27017` with persistent volume `briefready_mongo_data`.
 
 ---
 
