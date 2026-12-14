@@ -23,6 +23,7 @@ const allowedOrigins = Array.from(
     ...env.CLIENT_URL.split(',')
       .map((o) => o.trim().replace(/\/+$/, ''))
       .filter(Boolean),
+    'https://briefready-client.vercel.app',
     'https://briefready-client-e7li.vercel.app',
     'http://localhost:5180',
   ])

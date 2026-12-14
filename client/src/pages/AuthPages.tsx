@@ -81,8 +81,15 @@ export function LoginPage({
   const [loading, setLoading] = useState(false);
 
   const viteEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  const judgeEmail = (judgeAccessEmail ?? viteEnv?.VITE_JUDGE_ACCESS_EMAIL ?? '').trim();
-  const judgePassword = (judgeAccessPassword ?? viteEnv?.VITE_JUDGE_ACCESS_PASSWORD ?? '').trim();
+  const isTestEnv = viteEnv?.MODE === 'test';
+  const judgeEmail = (
+    judgeAccessEmail ??
+    (viteEnv?.VITE_JUDGE_ACCESS_EMAIL || (isTestEnv ? '' : 'judge@example.com'))
+  ).trim();
+  const judgePassword = (
+    judgeAccessPassword ??
+    (viteEnv?.VITE_JUDGE_ACCESS_PASSWORD || (isTestEnv ? '' : '123456'))
+  ).trim();
   const hasJudgeCreds = Boolean(judgeEmail && judgePassword);
   const [copiedField, setCopiedField] = useState<'email' | 'password' | null>(null);
 
@@ -184,7 +191,7 @@ export function LoginPage({
           <span>Judge Access</span>
         </div>
         <p className="mt-1.5 leading-relaxed text-ink-secondary">
-          Hackathon judges should sign in with the dedicated judge account rather than creating a new account.
+          Hackathon judges can sign in with the shared judge account below, or create their own account.
         </p>
 
         {hasJudgeCreds ? (
