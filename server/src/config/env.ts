@@ -11,7 +11,9 @@ export const envSchema = z
     JWT_EXPIRES_IN: z.string().default('7d'),
     CLIENT_URL: z
       .string()
-      .default('https://briefready-client-e7li.vercel.app,http://localhost:5180'),
+      .default(
+        'https://briefready-client.vercel.app,https://briefready-client-e7li.vercel.app,http://localhost:5180'
+      ),
     CLIENT_URL_PATTERN: z.string().optional().default(''),
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
