@@ -7,6 +7,7 @@ import {
   callAsiOneStructured,
 } from '../../evaluation/asiOneAdapter';
 import { getMockAiResponse } from './mockProvider';
+import { AiModelId, resolveModelSpec } from './modelRegistry';
 
 export type AiProviderName = 'asi1' | 'gemini' | 'mock';
 
@@ -58,6 +59,7 @@ export interface StructuredJsonOptions {
   temperature?: number;
   schema?: z.ZodTypeAny;
   schemaName?: string;
+  model?: AiModelId;
 }
 
 const permissiveObjectSchema = z.record(z.unknown());
@@ -65,23 +67,29 @@ const permissiveObjectSchema = z.record(z.unknown());
 export async function generateStructuredJson<T>(
   options: StructuredJsonOptions
 ): Promise<T> {
-  const provider = getActiveAiProvider();
+  const forceRealCheck = process.env.TEST_FORCE_REAL_KEY_CHECK === 'true';
+  const activeProvider = getActiveAiProvider();
 
-  if (provider === 'mock') {
+  if (activeProvider === 'mock' && !forceRealCheck) {
     return getMockAiResponse(options.userPrompt) as T;
   }
+
+  // Resolve provider + model strictly from the requested analysis model when provided.
+  const selectedSpec = options.model ? resolveModelSpec(options.model) : null;
+  const provider = selectedSpec ? selectedSpec.provider : activeProvider;
 
   if (provider === 'asi1') {
     const apiKey = getCleanApiKey(env.ASI_ONE_API_KEY);
     if (!apiKey) {
       throw new AppError(
-        'ASI_ONE_API_KEY is not configured on the server. Set ASI_ONE_API_KEY, switch AI_PROVIDER=gemini, or enable explicit local mock mode with AI_PROVIDER=mock.',
+        'ASI_ONE_API_KEY is not configured on the server. Set ASI_ONE_API_KEY before running analyses with an ASI:One model.',
         503,
         'AI_NOT_CONFIGURED'
       );
     }
 
-    const model: AsiOneModel = env.ASI_ONE_MODEL || 'asi1-mini';
+    const model: AsiOneModel =
+      (selectedSpec?.id as AsiOneModel | undefined) ?? env.ASI_ONE_MODEL ?? 'asi1-mini';
     const hasStrictSchema = Boolean(options.schema);
 
     const res = await callAsiOneStructured<unknown>({
@@ -121,7 +129,7 @@ export async function generateStructuredJson<T>(
 
   // Alternative provider: Gemini
   const ai = getGeminiClient();
-  const model = getCleanApiKey(env.GEMINI_MODEL) || 'gemini-3.5-flash-lite';
+  const model = selectedSpec?.id ?? (getCleanApiKey(env.GEMINI_MODEL) || 'gemini-3.5-flash-lite');
 
   try {
     const response = await ai.models.generateContent({

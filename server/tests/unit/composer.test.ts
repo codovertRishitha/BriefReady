@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { composeClarificationSchema } from '../../src/schemas/analysisSchemas';
 import { buildDeterministicComposerDraft } from '../../src/services/ai/mockProvider';
 
-describe('Clarification Composer mock generation', () => {
+describe('Clarification Composer email generation & schema', () => {
   const prompt = `<CLARIFICATION_COMPOSER>
 CHANNEL: EMAIL
 PROJECT_TITLE: Clinic Booking Portal
@@ -19,15 +20,12 @@ QUESTIONS:
     expect(draft.body).toContain('Best regards,');
   });
 
-  it('generates concise conversational Slack draft without email headers', () => {
-    const slackPrompt = prompt.replace('CHANNEL: EMAIL', 'CHANNEL: SLACK');
-    const draft = buildDeterministicComposerDraft(slackPrompt) as {
-      subject?: string;
-      body: string;
-    };
-    expect(draft.subject).toBeUndefined();
-    expect(draft.body).toContain('*Clinic Booking Portal*');
-    expect(draft.body).toContain('• Which payment gateway should we integrate?');
-    expect(draft.body).not.toContain('Best regards,');
+  it('accepts EMAIL channel and rejects removed SLACK channel', () => {
+    expect(
+      composeClarificationSchema.safeParse({ channel: 'EMAIL', questionIds: ['q1'] }).success
+    ).toBe(true);
+    expect(
+      composeClarificationSchema.safeParse({ channel: 'SLACK', questionIds: ['q1'] }).success
+    ).toBe(false);
   });
 });

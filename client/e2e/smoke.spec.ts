@@ -18,6 +18,12 @@ test.describe('Critical Smoke Suite', () => {
 
     await expect(page).toHaveURL(/\/dashboard/);
 
+    // Dismiss auto-launched Guided Product Tour
+    const tourClose = page.getByRole('button', { name: 'Close tour' });
+    await expect(tourClose).toBeVisible({ timeout: 5000 });
+    await tourClose.click();
+    await expect(tourClose).toBeHidden();
+
     // Create analysis using built-in example (Gemini mocked on backend in test mode)
     await page.getByRole('button', { name: /load example/i }).click();
     await page.getByRole('button', { name: /analyze request/i }).click();
@@ -27,7 +33,7 @@ test.describe('Critical Smoke Suite', () => {
     await expect(page.getByRole('heading', { name: 'Product Pages' })).toBeVisible();
 
     // Navigate to Clarification & Scope
-    await page.getByRole('link', { name: 'Clarification & Scope', exact: true }).click();
+    await page.getByRole('link', { name: /2\.\s*Clarification & Scope/i }).click();
     await expect(page).toHaveURL(/\/analyses\/[^/]+\/clarification/);
     await expect(
       page.getByText('Which payment gateway (Stripe, Razorpay, or PayPal) should be integrated?', {

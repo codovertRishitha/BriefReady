@@ -3,18 +3,25 @@ import mongoose from 'mongoose';
 import { env } from '../config/env';
 import { Analysis } from '../models/Analysis';
 import { ClarificationQuestion } from '../models/ClarificationQuestion';
+import { ProjectAccessRequest } from '../models/ProjectAccessRequest';
 import { ProjectComment } from '../models/ProjectComment';
+import { ProjectContact } from '../models/ProjectContact';
 import { ProjectDecision } from '../models/ProjectDecision';
 import { ProjectInvitation } from '../models/ProjectInvitation';
 import { ProjectMember } from '../models/ProjectMember';
 import { ScopeItem } from '../models/ScopeItem';
 import { ShareLink } from '../models/ShareLink';
 import { User } from '../models/User';
+import { UserRecentRecipient } from '../models/UserRecentRecipient';
 import { UserSettings } from '../models/UserSettings';
+import { Workspace } from '../models/Workspace';
+import { WorkspaceInvitation } from '../models/WorkspaceInvitation';
+import { WorkspaceJoinRequest } from '../models/WorkspaceJoinRequest';
+import { WorkspaceMember } from '../models/WorkspaceMember';
 
 /**
  * Idempotent production index creation using `createIndexes()` (never drops or syncs indexes).
- * Safe to run before deploying new collaboration/demo collections against MongoDB Atlas.
+ * Safe to run before deploying new workspace/collaboration collections against MongoDB Atlas.
  */
 async function main(): Promise<void> {
   mongoose.set('strictQuery', true);
@@ -23,12 +30,19 @@ async function main(): Promise<void> {
   const models = [
     User,
     UserSettings,
+    UserRecentRecipient,
+    Workspace,
+    WorkspaceMember,
+    WorkspaceInvitation,
+    WorkspaceJoinRequest,
     Analysis,
     ClarificationQuestion,
     ScopeItem,
     ShareLink,
     ProjectMember,
     ProjectInvitation,
+    ProjectAccessRequest,
+    ProjectContact,
     ProjectComment,
     ProjectDecision,
   ];

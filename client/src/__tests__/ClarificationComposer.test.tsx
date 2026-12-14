@@ -66,24 +66,13 @@ describe('mailto helper & ClarificationComposerModal', () => {
     expect(screen.getByText(/no unresolved questions/i)).toBeInTheDocument();
   });
 
-  it('generates Email and Slack drafts independently and protects edited drafts on regenerate', async () => {
-    const postSpy = vi.spyOn(api, 'post').mockImplementation(async (_path, body) => {
-      const payload = body as { channel: 'EMAIL' | 'SLACK' };
-      if (payload.channel === 'EMAIL') {
-        return {
-          channel: 'EMAIL',
-          subject: 'Quick clarifications',
-          body: 'Hi,\n1. Payment gateway?',
-          aiProvider: 'mock',
-          questionCount: 1,
-        };
-      }
-      return {
-        channel: 'SLACK',
-        body: 'Hey — quick check-in!',
-        aiProvider: 'mock',
-        questionCount: 1,
-      };
+  it('generates Email drafts and protects edited drafts on regenerate', async () => {
+    const postSpy = vi.spyOn(api, 'post').mockResolvedValue({
+      channel: 'EMAIL',
+      subject: 'Quick clarifications',
+      body: 'Hi,\n1. Payment gateway?',
+      aiProvider: 'mock',
+      questionCount: 1,
     });
 
     const user = userEvent.setup();
@@ -98,9 +87,10 @@ describe('mailto helper & ClarificationComposerModal', () => {
       </ToastProvider>
     );
 
-    // Only unresolved question is listed
+    // Only unresolved question is listed and no Slack option is rendered
     expect(screen.getByText('Which payment gateway should we integrate?')).toBeInTheDocument();
     expect(screen.queryByText('Resolved question ignored?')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /slack/i })).not.toBeInTheDocument();
 
     // Generate email draft
     await user.click(screen.getByRole('button', { name: /generate email draft/i }));
@@ -114,17 +104,6 @@ describe('mailto helper & ClarificationComposerModal', () => {
     expect(screen.getByText(/replace your edited email draft/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /keep edits/i }));
     expect(screen.getByLabelText(/email subject/i)).toHaveValue('Quick clarifications (Edited)');
-
-    // Switch to Slack and generate independently
-    await user.click(screen.getByRole('button', { name: /^slack$/i }));
-    await user.click(screen.getByRole('button', { name: /generate slack draft/i }));
-    await waitFor(() =>
-      expect(screen.getByLabelText(/slack message/i)).toHaveValue('Hey — quick check-in!')
-    );
-
-    // Switch back to Email -> edited draft is intact
-    await user.click(screen.getByRole('button', { name: /^email$/i }));
-    expect(screen.getByLabelText(/email subject/i)).toHaveValue('Quick clarifications (Edited)');
-    expect(postSpy).toHaveBeenCalledTimes(2);
+    expect(postSpy).toHaveBeenCalledTimes(1);
   });
 });

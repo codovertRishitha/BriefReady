@@ -1,22 +1,27 @@
 import {
+  Building2,
   ChevronDown,
+  HelpCircle,
   History,
   LayoutDashboard,
   LogOut,
   Menu,
   Moon,
+  Play,
   PlusCircle,
+  RotateCcw,
   Settings,
   Sparkles,
   Sun,
   X,
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
-import { api } from '../../lib/api';
+import { useOptionalTour } from '../../contexts/TourContext';
+import { TOUR_CHAPTERS } from '../../tour/tourConfig';
 import { cn } from '../ui/Primitives';
 
 interface AppShellProps {
@@ -34,19 +39,73 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [resettingDemo, setResettingDemo] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
 
-  const handleResetDemo = async () => {
-    setResettingDemo(true);
-    try {
-      const res = await api.post<{ reset: boolean; seededAnalysisId: string }>('/demo/reset');
-      toast('Judge demo workspace reset');
-      navigate(`/analyses/${res.seededAnalysisId}/clarification`);
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Unable to reset demo session', 'error');
-    } finally {
-      setResettingDemo(false);
-    }
+  const helpContainerRef = useRef<HTMLDivElement>(null);
+  const helpTriggerRef = useRef<HTMLButtonElement>(null);
+  const profileContainerRef = useRef<HTMLDivElement>(null);
+  const profileTriggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!helpOpen && !profileOpen) return;
+
+    const activeContainer = helpOpen ? helpContainerRef.current : profileContainerRef.current;
+    const activeTrigger = helpOpen ? helpTriggerRef.current : profileTriggerRef.current;
+
+    const closeAll = (restoreFocus: boolean) => {
+      setHelpOpen(false);
+      setProfileOpen(false);
+      if (restoreFocus) {
+        requestAnimationFrame(() => activeTrigger?.focus());
+      }
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (activeContainer && !activeContainer.contains(e.target as Node)) {
+        closeAll(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeAll(true);
+        return;
+      }
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+        const items = activeContainer?.querySelectorAll<HTMLElement>('[role="menuitem"]');
+        if (!items || items.length === 0) return;
+        e.preventDefault();
+        const list = Array.from(items);
+        const currentIndex = list.indexOf(document.activeElement as HTMLElement);
+        let nextIndex = 0;
+        if (e.key === 'ArrowDown') {
+          nextIndex = currentIndex >= 0 ? (currentIndex + 1) % list.length : 0;
+        } else if (e.key === 'ArrowUp') {
+          nextIndex = currentIndex >= 0 ? (currentIndex - 1 + list.length) % list.length : list.length - 1;
+        } else if (e.key === 'End') {
+          nextIndex = list.length - 1;
+        }
+        list[nextIndex]?.focus();
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [helpOpen, profileOpen]);
+
+  const tour = useOptionalTour();
+  const tourState = tour?.tourState ?? {
+    hasSeen: false,
+    status: 'not_started' as const,
+    currentChapter: 1,
+    currentStep: 1,
+    completedChapters: [],
   };
 
   const handleLogout = async () => {
@@ -58,6 +117,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   const navItems = [
     { to: '/dashboard', label: 'New Analysis', icon: PlusCircle, end: true },
     { to: '/history', label: 'History', icon: History, end: false },
+    { to: '/workspaces', label: 'Workspaces', icon: Building2, end: false },
     { to: '/settings', label: 'Settings', icon: Settings, end: false },
   ];
 
@@ -74,7 +134,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
           </div>
         </Link>
 
-        <nav className="mt-6 space-y-1" aria-label="Main navigation">
+        <nav className="mt-6 space-y-1" aria-label="Main navigation" data-tour="sidebar-nav">
           {navItems.map((item) => (
             <NavLink
               key={item.to}
@@ -121,7 +181,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   );
 
   return (
-    <div className="min-h-screen bg-surface text-ink flex">
+    <div className="min-h-screen bg-surface text-ink flex overflow-x-hidden">
       {/* Desktop Sidebar */}
       <aside className="hidden w-64 shrink-0 border-r border-line bg-surface-elevated/90 backdrop-blur-sm lg:block">
         <div className="sticky top-0 h-screen">
@@ -172,6 +232,101 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
             <div className="flex items-center gap-2 sm:gap-3">
               {actions}
 
+              {/* Help -> Product Tour Menu */}
+              <div ref={helpContainerRef} className="relative" data-tour="help-menu">
+                <button
+                  ref={helpTriggerRef}
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    setHelpOpen((o) => !o);
+                  }}
+                  aria-label="Help and Product Tour"
+                  title="Help & Product Tour"
+                  aria-haspopup="menu"
+                  aria-expanded={helpOpen}
+                  className="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface-elevated px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-subtle hover:text-ink active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Help</span>
+                </button>
+
+                {helpOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Product Tour menu"
+                    className="absolute right-0 z-40 mt-2 w-64 rounded-xl border border-line bg-surface-elevated p-1.5 shadow-card text-xs"
+                  >
+                      <div className="border-b border-line px-2.5 py-2">
+                        <p className="font-semibold text-ink">Product Tour</p>
+                        <p className="text-[11px] text-ink-muted">
+                          Interactive guide across BriefReady
+                        </p>
+                      </div>
+
+                      {(tourState.status === 'paused' || tourState.status === 'exited') && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHelpOpen(false);
+                            tour?.continueTutorial();
+                          }}
+                          className="mt-1 flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-brand-600 hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-none dark:text-brand-400"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          Resume Tour (Step {tourState.currentStep}/12)
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setHelpOpen(false);
+                          tour?.replayFullTour();
+                        }}
+                        className="mt-1 flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ink-secondary hover:bg-surface-subtle hover:text-ink focus-visible:bg-surface-subtle focus-visible:text-ink focus-visible:outline-none"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Replay Full Product Tour
+                      </button>
+
+                      <div className="my-1 border-t border-line pt-1">
+                        <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                          Chapters
+                        </p>
+                        {TOUR_CHAPTERS.map((ch) => {
+                          const done = tourState.completedChapters.includes(ch.chapter);
+                          return (
+                            <button
+                              key={ch.chapter}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setHelpOpen(false);
+                                if (done) {
+                                  tour?.reviewCompletedChapter(ch.chapter);
+                                } else {
+                                  tour?.startChapter(ch.chapter);
+                                }
+                              }}
+                              className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-ink-secondary hover:bg-surface-subtle hover:text-ink focus-visible:bg-surface-subtle focus-visible:text-ink focus-visible:outline-none"
+                            >
+                              <span className="truncate">
+                                {ch.chapter}. {ch.title}
+                              </span>
+                              {done && (
+                                <span className="ml-2 text-[10px] text-emerald-500">Done</span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={() => void toggleTheme()}
@@ -186,11 +341,18 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                 )}
               </button>
 
-              <div className="relative">
+              <div ref={profileContainerRef} className="relative">
                 <button
+                  ref={profileTriggerRef}
                   type="button"
-                  onClick={() => setProfileOpen((o) => !o)}
-                  className="flex items-center gap-2 rounded-lg border border-line bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-subtle"
+                  onClick={() => {
+                    setHelpOpen(false);
+                    setProfileOpen((o) => !o);
+                  }}
+                  aria-label="Account menu"
+                  aria-haspopup="menu"
+                  aria-expanded={profileOpen}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-subtle active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
                 >
                   <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white">
                     {user?.name?.charAt(0).toUpperCase() || 'U'}
@@ -200,37 +362,37 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                 </button>
 
                 {profileOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-10"
-                      onClick={() => setProfileOpen(false)}
-                    />
-                    <div className="absolute right-0 z-20 mt-2 w-52 rounded-xl border border-line bg-surface-elevated p-1.5 shadow-card">
+                  <div
+                    role="menu"
+                    aria-label="Account menu"
+                    className="absolute right-0 z-40 mt-2 w-52 rounded-xl border border-line bg-surface-elevated p-1.5 shadow-card"
+                  >
                       <div className="border-b border-line px-2.5 py-2">
                         <p className="truncate text-xs font-semibold text-ink">{user?.name}</p>
                         <p className="truncate text-[11px] text-ink-muted">{user?.email}</p>
                       </div>
                       <Link
                         to="/settings"
+                        role="menuitem"
                         onClick={() => setProfileOpen(false)}
-                        className="mt-1 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-ink-secondary hover:bg-surface-subtle hover:text-ink"
+                        className="mt-1 flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-ink-secondary hover:bg-surface-subtle hover:text-ink focus-visible:bg-surface-subtle focus-visible:text-ink focus-visible:outline-none"
                       >
                         <Settings className="h-3.5 w-3.5" />
                         Settings & Theme
                       </Link>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           setProfileOpen(false);
                           void handleLogout();
                         }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-500/10 focus-visible:bg-rose-500/10 focus-visible:outline-none dark:text-rose-400"
                       >
                         <LogOut className="h-3.5 w-3.5" />
                         Sign out
                       </button>
-                    </div>
-                  </>
+                  </div>
                 )}
               </div>
             </div>
@@ -238,25 +400,6 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:py-8">
-          {user?.isDemo && (
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200">
-              <span>
-                <strong>Judge Demo Mode</strong> — Isolated synthetic sandbox session
-                {user.demoExpiresAt
-                  ? ` (expires ${new Date(user.demoExpiresAt).toLocaleTimeString()})`
-                  : ''}
-                . Real user data is inaccessible.
-              </span>
-              <button
-                type="button"
-                disabled={resettingDemo}
-                onClick={() => void handleResetDemo()}
-                className="rounded-lg border border-amber-500/40 bg-surface-elevated px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-surface-subtle disabled:opacity-50"
-              >
-                {resettingDemo ? 'Resetting…' : 'Reset Demo Data'}
-              </button>
-            </div>
-          )}
           {children}
         </main>
       </div>

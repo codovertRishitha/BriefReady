@@ -28,13 +28,9 @@ export async function requireAuth(
     }
 
     const payload = verifyToken(token);
-    const user = await User.findById(payload.userId).select('_id name email isDemo demoExpiresAt');
+    const user = await User.findById(payload.userId).select('_id name email');
     if (!user) {
       throw new UnauthorizedError('Invalid or expired session');
-    }
-
-    if (user.isDemo && user.demoExpiresAt && user.demoExpiresAt.getTime() < Date.now()) {
-      throw new UnauthorizedError('Judge demo session has expired');
     }
 
     req.user = {

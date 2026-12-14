@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { Analysis } from '../models/Analysis';
 import { ClarificationQuestion } from '../models/ClarificationQuestion';
-import { ProjectMember } from '../models/ProjectMember';
+import { normalizeProjectRole, ProjectMember } from '../models/ProjectMember';
 import { ScopeItem } from '../models/ScopeItem';
 import { ShareLink } from '../models/ShareLink';
 import { resolveAnalysisAccess } from '../services/collaborationAuthService';
@@ -14,6 +14,12 @@ import {
   verifyEvidenceQuote,
 } from '../services/ai';
 import { getActiveAiProvider } from '../services/ai/geminiClient';
+import {
+  AiModelId,
+  getUserDefaultAiModel,
+  resolveAnalysisEffectiveModel,
+  resolveModelSpec,
+} from '../services/ai/modelRegistry';
 import {
   ConfirmedRequirement,
   MissingInformationItem,
@@ -52,18 +58,35 @@ async function runAndPersistAnalysis(params: {
   originalRequest: string;
   inputSourceType: 'TEXT' | SupportedDocumentFormat;
   inputFileName?: string;
+  requestedModel?: AiModelId;
 }) {
-  const { userId, projectTitle, originalRequest, inputSourceType, inputFileName = '' } = params;
+  const {
+    userId,
+    projectTitle,
+    originalRequest,
+    inputSourceType,
+    inputFileName = '',
+    requestedModel,
+  } = params;
+  const resolvedModelId: AiModelId = requestedModel
+    ? resolveModelSpec(requestedModel).id
+    : await getUserDefaultAiModel(userId);
+  const resolvedModelSpec = resolveModelSpec(resolvedModelId);
   const t0 = Date.now();
   console.log('[createAnalysis] 1. Request received', {
     userId,
     requestLength: originalRequest.length,
     hasCustomTitle: Boolean(projectTitle),
     inputSourceType,
+    aiModel: resolvedModelId,
   });
 
   console.log('[createAnalysis] 2. Calling analyzeRequirements...');
-  const requirementResult = await analyzeRequirements(originalRequest, projectTitle);
+  const requirementResult = await analyzeRequirements(
+    originalRequest,
+    projectTitle,
+    resolvedModelId
+  );
   console.log(`[createAnalysis] 3. analyzeRequirements completed in ${Date.now() - t0}ms`);
 
   const tDep = Date.now();
@@ -76,8 +99,17 @@ async function runAndPersistAnalysis(params: {
     questions: generatedQuestions,
     scopeItems: generatedScope,
     finalBrief,
-  } = await generateQuestionsAndScope(originalRequest, requirementResult, dependencyAnalysis);
+  } = await generateQuestionsAndScope(
+    originalRequest,
+    requirementResult,
+    dependencyAnalysis,
+    resolvedModelId
+  );
   console.log(`[createAnalysis] 6. generateQuestionsAndScope completed in ${Date.now() - tQ}ms`);
+
+  const activeProvider = getActiveAiProvider();
+  const persistedProvider =
+    activeProvider === 'mock' ? 'mock' : resolvedModelSpec.provider;
 
   const tDb = Date.now();
   console.log('[createAnalysis] 7. Saving to MongoDB...');
@@ -93,7 +125,8 @@ async function runAndPersistAnalysis(params: {
     assumptionAnalysis: requirementResult.assumptionAnalysis,
     dependencyAnalysis,
     finalBrief,
-    aiProvider: getActiveAiProvider(),
+    aiProvider: persistedProvider,
+    aiModel: resolvedModelId,
     inputSourceType,
     inputFileName,
   });
@@ -153,9 +186,10 @@ export async function createAnalysis(
   inFlightAnalyses.add(userId);
 
   try {
-    const { projectTitle, originalRequest } = req.body as {
+    const { projectTitle, originalRequest, aiModel } = req.body as {
       projectTitle?: string;
       originalRequest: string;
+      aiModel?: AiModelId;
     };
 
     const data = await runAndPersistAnalysis({
@@ -163,6 +197,7 @@ export async function createAnalysis(
       projectTitle,
       originalRequest,
       inputSourceType: 'TEXT',
+      requestedModel: aiModel,
     });
 
     res.status(201).json({
@@ -200,6 +235,10 @@ export async function createAnalysisFromUpload(
     const extracted = await extractTextFromUploadedDocument(req.file);
     const rawTitle =
       typeof req.body?.projectTitle === 'string' ? req.body.projectTitle.trim().slice(0, 200) : '';
+    const rawModel =
+      typeof req.body?.aiModel === 'string' && req.body.aiModel.trim()
+        ? resolveModelSpec(req.body.aiModel.trim()).id
+        : undefined;
 
     const data = await runAndPersistAnalysis({
       userId,
@@ -207,6 +246,7 @@ export async function createAnalysisFromUpload(
       originalRequest: extracted.text,
       inputSourceType: extracted.format,
       inputFileName: extracted.fileName,
+      requestedModel: rawModel,
     });
 
     res.status(201).json({
@@ -233,7 +273,9 @@ export async function listAnalyses(
     const memberships = await ProjectMember.find({ userId: req.user!.id })
       .select('analysisId role')
       .lean();
-    const memberRoleMap = new Map(memberships.map((m) => [String(m.analysisId), m.role]));
+    const memberRoleMap = new Map(
+      memberships.map((m) => [String(m.analysisId), normalizeProjectRole(m.role)])
+    );
     const memberAnalysisIds = memberships.map((m) => m.analysisId);
 
     const accessClauses: Record<string, unknown>[] = [{ userId: req.user!.id }];
@@ -300,7 +342,11 @@ export async function listAnalyses(
             ? `${a.originalRequest.slice(0, 160)}...`
             : a.originalRequest,
         status: a.status,
-        memberRole: String(a.userId) === req.user!.id ? 'OWNER' : memberRoleMap.get(id) ?? 'CLIENT',
+        workspaceId: a.workspaceId ? String(a.workspaceId) : null,
+        memberRole:
+          String(a.userId) === req.user!.id
+            ? 'PROJECT_OWNER'
+            : memberRoleMap.get(id) ?? 'VIEWER',
         counts: {
           confirmed: Array.isArray(a.confirmedRequirements) ? a.confirmedRequirements.length : 0,
           unclear: Array.isArray(a.unclearRequirements) ? a.unclearRequirements.length : 0,
@@ -333,10 +379,12 @@ export async function getAnalysis(
     const analysis = access.analysis;
 
     const [questions, deletedQuestions, scopeItems, shareLinks] = await Promise.all([
-      ClarificationQuestion.find({ analysisId: analysis._id, deletedAt: null }).sort({
-        order: 1,
-        createdAt: 1,
-      }),
+      ClarificationQuestion.find({ analysisId: analysis._id, deletedAt: null })
+        .populate('clientRespondedBy', 'name email')
+        .sort({
+          order: 1,
+          createdAt: 1,
+        }),
       ClarificationQuestion.find({
         analysisId: analysis._id,
         deletedAt: { $ne: null },
@@ -355,6 +403,19 @@ export async function getAnalysis(
         deletedQuestions: deletedQuestions.map((q) => q.toJSON()),
         scopeItems: scopeItems.map((s) => s.toJSON()),
         shareLinks: shareLinks.map((l) => l.toJSON()),
+        access: {
+          role: access.role,
+          permissions: {
+            canManageMembers: access.canManageMembers,
+            canEditRequirements: access.canEditRequirements,
+            canTriggerAi: access.canTriggerAi,
+            canAnswerQuestions: access.canAnswerQuestions,
+            canApproveScope: access.canApproveScope,
+            canComment: access.canComment,
+            canDeleteProject: access.canDeleteProject,
+            canChangeModel: access.canChangeModel,
+          },
+        },
       },
     });
   } catch (err) {
@@ -368,7 +429,11 @@ export async function updateAnalysis(
   next: NextFunction
 ): Promise<void> {
   try {
-    const analysis = await getOwnedAnalysisOrThrow(String(req.params.id), req.user!.id);
+    const access = await resolveAnalysisAccess(String(req.params.id), req.user!.id);
+    if (!access.canEditRequirements) {
+      throw new ForbiddenError('Only the project owner or editors can update this analysis');
+    }
+    const analysis = access.analysis;
 
     const allowedFields = [
       'projectTitle',
@@ -448,7 +513,11 @@ export async function updateRequirement(
   next: NextFunction
 ): Promise<void> {
   try {
-    const analysis = await getOwnedAnalysisOrThrow(String(req.params.id), req.user!.id);
+    const access = await resolveAnalysisAccess(String(req.params.id), req.user!.id);
+    if (!access.canEditRequirements) {
+      throw new ForbiddenError('Only the project owner or editors can edit requirements');
+    }
+    const analysis = access.analysis;
     const reqId = String(req.params.reqId).trim();
     if (!reqId) {
       throw new NotFoundError('Requirement not found');
@@ -714,13 +783,51 @@ export async function duplicateAnalysis(
   }
 }
 
+export async function updateAnalysisModel(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const access = await resolveAnalysisAccess(String(req.params.id), req.user!.id);
+    if (!access.canChangeModel) {
+      throw new ForbiddenError(
+        'Model selection for workspace analyses is managed by the project owner.'
+      );
+    }
+
+    const { aiModel } = req.body as { aiModel: AiModelId };
+    const spec = resolveModelSpec(aiModel);
+
+    access.analysis.aiModel = spec.id;
+    access.analysis.aiProvider = spec.provider;
+    await access.analysis.save();
+
+    res.json({
+      success: true,
+      data: {
+        id: String(access.analysis._id),
+        aiModel: resolveAnalysisEffectiveModel(access.analysis),
+        aiProvider: spec.provider,
+        canChangeModel: access.canChangeModel,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function deleteAnalysis(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
 ): Promise<void> {
   try {
-    const analysis = await getOwnedAnalysisOrThrow(String(req.params.id), req.user!.id);
+    const access = await resolveAnalysisAccess(String(req.params.id), req.user!.id);
+    if (!access.canDeleteProject) {
+      throw new ForbiddenError('Only the project owner can delete this project');
+    }
+    const analysis = access.analysis;
 
     await Promise.all([
       ClarificationQuestion.deleteMany({ analysisId: analysis._id }),

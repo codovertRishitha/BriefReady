@@ -5,16 +5,8 @@ import { useTheme } from './ThemeContext';
 
 interface AuthResponse {
   user: User;
-  settings?: UserSettings | null;
+  settings: UserSettings;
   token?: string;
-}
-
-interface DemoSessionResponse {
-  user: User;
-  token?: string;
-  isDemo: boolean;
-  demoExpiresAt: string;
-  seededAnalysisId: string;
 }
 
 interface AuthContextValue {
@@ -23,7 +15,6 @@ interface AuthContextValue {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string, confirmPassword: string) => Promise<void>;
-  startDemoSession: () => Promise<string>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -39,9 +30,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const applyAuthData = useCallback(
     (data: AuthResponse) => {
       setUser(data.user);
-      if (data.settings !== undefined) {
-        setSettings(data.settings);
-      }
+      setSettings(data.settings);
       if (data.token) {
         localStorage.setItem('briefready_token_fallback', data.token);
       }
@@ -90,15 +79,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applyAuthData]
   );
 
-  const startDemoSession = useCallback(async (): Promise<string> => {
-    const data = await api.post<DemoSessionResponse>('/demo/session');
-    applyAuthData({
-      user: { ...data.user, isDemo: true, demoExpiresAt: data.demoExpiresAt },
-      token: data.token,
-    });
-    return data.seededAnalysisId;
-  }, [applyAuthData]);
-
   const logout = useCallback(async () => {
     try {
       await api.post('/auth/logout');
@@ -111,7 +91,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, settings, loading, login, register, startDemoSession, logout, refreshUser }}
+      value={{ user, settings, loading, login, register, logout, refreshUser }}
     >
       {children}
     </AuthContext.Provider>

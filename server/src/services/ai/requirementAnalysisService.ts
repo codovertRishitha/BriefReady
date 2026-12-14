@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AppError } from '../../utils/errors';
 import { generateStructuredJson } from './geminiClient';
+import { AiModelId } from './modelRegistry';
 import {
   AmbiguityItem,
   ConfirmedRequirement,
@@ -209,7 +210,8 @@ Return ONLY valid JSON matching this exact structure:
 
 export async function analyzeRequirements(
   originalRequest: string,
-  customTitle?: string
+  customTitle?: string,
+  model?: AiModelId
 ): Promise<RequirementAnalysisResult> {
   const trimmed = originalRequest.trim();
   if (trimmed.length < 10) {
@@ -232,6 +234,7 @@ ${trimmed}
     temperature: 0.15,
     schema: aiRequirementResponseSchema,
     schemaName: 'requirement_analysis',
+    model,
   });
 
   const normalized = Array.isArray(rawJson) && rawJson.length === 1 ? rawJson[0] : rawJson;

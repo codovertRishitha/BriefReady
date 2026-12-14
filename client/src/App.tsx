@@ -1,17 +1,24 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from './components/layout/ProtectedRoute';
+import { SpotlightOverlay } from './components/tour/SpotlightOverlay';
 import { AuthProvider } from './contexts/AuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './contexts/ToastContext';
+import { TourProvider } from './contexts/TourContext';
 import { AcceptInvitePage } from './pages/AcceptInvitePage';
 import { LoginPage, RegisterPage } from './pages/AuthPages';
 import { ClarificationScopePage } from './pages/ClarificationScopePage';
 import { DashboardPage } from './pages/DashboardPage';
+import { FinalBriefPage } from './pages/FinalBriefPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { LandingPage } from './pages/LandingPage';
+import { ProjectCollaborationPage } from './pages/ProjectCollaborationPage';
 import { RequirementAnalysisPage } from './pages/RequirementAnalysisPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SharedBriefPage } from './pages/SharedBriefPage';
+import { WorkspaceDetailPage } from './pages/WorkspaceDetailPage';
+import { WorkspaceInviteAcceptPage } from './pages/WorkspaceInviteAcceptPage';
+import { WorkspacesPage } from './pages/WorkspacesPage';
 
 export function App() {
   return (
@@ -19,12 +26,21 @@ export function App() {
       <ToastProvider>
         <AuthProvider>
           <BrowserRouter>
+            <TourProvider>
             <Routes>
               <Route path="/" element={<LandingPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/shared/:token" element={<SharedBriefPage />} />
               <Route path="/invite/:token" element={<AcceptInvitePage />} />
+              <Route
+                path="/workspaces/invite/:token"
+                element={<WorkspaceInviteAcceptPage mode="invite" />}
+              />
+              <Route
+                path="/workspaces/join/:token"
+                element={<WorkspaceInviteAcceptPage mode="join" />}
+              />
 
               <Route
                 path="/dashboard"
@@ -39,6 +55,22 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <HistoryPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/workspaces"
+                element={
+                  <ProtectedRoute>
+                    <WorkspacesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/workspaces/:workspaceId"
+                element={
+                  <ProtectedRoute>
+                    <WorkspaceDetailPage />
                   </ProtectedRoute>
                 }
               />
@@ -66,9 +98,27 @@ export function App() {
                   </ProtectedRoute>
                 }
               />
+              <Route
+                path="/analyses/:id/brief"
+                element={
+                  <ProtectedRoute>
+                    <FinalBriefPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/analyses/:id/collaboration"
+                element={
+                  <ProtectedRoute>
+                    <ProjectCollaborationPage />
+                  </ProtectedRoute>
+                }
+              />
 
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            <SpotlightOverlay />
+            </TourProvider>
           </BrowserRouter>
         </AuthProvider>
       </ToastProvider>

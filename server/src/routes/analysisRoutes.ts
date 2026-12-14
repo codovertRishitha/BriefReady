@@ -7,9 +7,11 @@ import {
   getAnalysis,
   listAnalyses,
   updateAnalysis,
+  updateAnalysisModel,
   updateRequirement,
 } from '../controllers/analysisController';
 import {
+  answerQuestion,
   createQuestion,
   deleteQuestion,
   getQuestions,
@@ -39,6 +41,7 @@ import {
   createScopeItemSchema,
   createShareSchema,
   syncBriefSchema,
+  updateAnalysisModelSchema,
   updateAnalysisSchema,
   updateQuestionSchema,
   updateScopeItemSchema,
@@ -61,6 +64,7 @@ router.post('/upload', aiAnalysisRateLimit, handleSingleDocumentUpload, createAn
 router.get('/', listAnalyses);
 router.get('/:id', getAnalysis);
 router.patch('/:id', validateBody(updateAnalysisSchema), updateAnalysis);
+router.patch('/:id/model', validateBody(updateAnalysisModelSchema), updateAnalysisModel);
 router.post('/:id/duplicate', duplicateAnalysis);
 router.delete('/:id', deleteAnalysis);
 
@@ -78,6 +82,7 @@ router.patch('/:id/questions', validateBody(updateQuestionSchema), updateQuestio
 router.delete('/:id/questions/:questionId', deleteQuestion);
 router.post('/:id/questions/:questionId/restore', restoreQuestion);
 router.delete('/:id/questions/:questionId/permanent', permanentDeleteQuestion);
+router.post('/:id/questions/:questionId/answer', answerQuestion);
 
 // Scope Checklist Items
 router.get('/:id/scope', getScopeItems);

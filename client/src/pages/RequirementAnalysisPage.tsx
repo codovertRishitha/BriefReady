@@ -15,12 +15,16 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { AiModelSelector } from '../components/common/AiModelSelector';
+import { ProjectWorkflowNav } from '../components/common/ProjectWorkflowNav';
 import { ShareModal } from '../components/common/ShareModal';
 import { AppShell } from '../components/layout/AppShell';
 import { Badge, Button, Card, Modal, Spinner } from '../components/ui/Primitives';
+import { Select } from '../components/ui/Select';
 import { useToast } from '../contexts/ToastContext';
+import { DEFAULT_AI_MODEL, getAiModelOption } from '../lib/aiModels';
 import { api } from '../lib/api';
-import { AnalysisBundle, AnalysisStatus, PriorityLevel } from '../types';
+import { AiModelId, AnalysisBundle, AnalysisStatus, PriorityLevel } from '../types';
 
 type RequirementClassification = 'CONFIRMED' | 'UNCLEAR' | 'MISSING';
 
@@ -55,6 +59,40 @@ export function RequirementAnalysisPage() {
   const [savingReq, setSavingReq] = useState(false);
   const savingReqRef = useRef(false);
   const [reqError, setReqError] = useState<string | null>(null);
+  const [savingModel, setSavingModel] = useState(false);
+  const [modelError, setModelError] = useState<string | null>(null);
+
+  const handleModelChange = async (nextModel: AiModelId) => {
+    if (!bundle) return;
+    setModelError(null);
+    setSavingModel(true);
+    try {
+      const res = await api.patch<{
+        aiModel: AiModelId;
+        aiProvider: 'asi1' | 'gemini';
+        canChangeModel: boolean;
+      }>(`/analyses/${bundle.analysis.id}/model`, { aiModel: nextModel });
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              analysis: {
+                ...prev.analysis,
+                aiModel: res.aiModel,
+                aiProvider: res.aiProvider,
+              },
+            }
+          : prev
+      );
+      toast(`AI model updated to ${getAiModelOption(res.aiModel).displayName}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update AI model';
+      setModelError(msg);
+      toast(msg, 'error');
+    } finally {
+      setSavingModel(false);
+    }
+  };
 
   const startEditRequirement = (next: EditingRequirementState) => {
     setReqError(null);
@@ -284,6 +322,9 @@ export function RequirementAnalysisPage() {
   }
 
   const { analysis } = bundle;
+  const activeModelId: AiModelId = analysis.aiModel ?? DEFAULT_AI_MODEL;
+  const activeModelOption = getAiModelOption(activeModelId);
+  const canChangeModel = bundle.access?.permissions?.canChangeModel ?? !analysis.workspaceId;
   const confirmedCount = analysis.confirmedRequirements.length;
   const unclearCount = analysis.unclearRequirements.length;
   const missingCount = analysis.missingInformation.length;
@@ -292,7 +333,7 @@ export function RequirementAnalysisPage() {
   return (
     <AppShell
       title={analysis.projectTitle}
-      subtitle="Step 1 of 2 — Requirement Analysis & Risk Detection"
+      subtitle="Step 1 of 3 — Requirement Analysis & Risk Detection"
       actions={
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={() => void handleCopyAnalysis()}>
@@ -314,18 +355,8 @@ export function RequirementAnalysisPage() {
       }
     >
       {/* Step Navigation & Title Bar */}
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="inline-flex rounded-xl border border-line bg-surface-elevated p-1 self-start">
-          <span className="rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-medium text-white">
-            1. Requirement Analysis
-          </span>
-          <Link
-            to={`/analyses/${analysis.id}/clarification`}
-            className="rounded-lg px-3.5 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink transition-colors"
-          >
-            2. Clarification & Scope
-          </Link>
-        </div>
+      <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <ProjectWorkflowNav analysisId={analysis.id} active="requirements" />
 
         <div className="flex flex-wrap items-center gap-2.5">
           {editingTitle ? (
@@ -350,16 +381,21 @@ export function RequirementAnalysisPage() {
             </Button>
           )}
 
-          <select
-            value={analysis.status}
-            onChange={(e) => void handleStatusChange(e.target.value as AnalysisStatus)}
-            className="rounded-lg border border-line bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-ink focus:border-brand-500 focus:outline-none"
-            aria-label="Project brief status"
-          >
-            <option value="DRAFT">Status: Draft</option>
-            <option value="IN_REVIEW">Status: In Review</option>
-            <option value="READY">Status: Ready</option>
-          </select>
+          <Badge variant="brand">Model: {activeModelOption.displayName}</Badge>
+
+          <div className="w-40">
+            <Select<AnalysisStatus>
+              size="sm"
+              ariaLabel="Project brief status"
+              value={analysis.status}
+              onChange={(val) => void handleStatusChange(val)}
+              options={[
+                { value: 'DRAFT', label: 'Status: Draft' },
+                { value: 'IN_REVIEW', label: 'Status: In Review' },
+                { value: 'READY', label: 'Status: Ready' },
+              ]}
+            />
+          </div>
         </div>
       </div>
 
@@ -373,8 +409,47 @@ export function RequirementAnalysisPage() {
         </p>
       </Card>
 
+      {/* AI Configuration */}
+      <Card className="mb-6 p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-ink">AI Configuration</h2>
+            <p className="mt-0.5 text-xs text-ink-secondary">
+              Current model:{' '}
+              <span className="font-medium text-ink">{activeModelOption.displayName}</span>{' '}
+              <span className="font-mono text-[11px] text-ink-muted">({activeModelOption.id})</span>
+            </p>
+            <p className="mt-1 text-[11px] text-ink-muted">{activeModelOption.description}</p>
+          </div>
+
+          <div className="w-full sm:w-72 shrink-0">
+            {canChangeModel ? (
+              <AiModelSelector
+                id="analysis-ai-model"
+                label="Selected Model"
+                value={activeModelId}
+                disabled={savingModel}
+                onChange={(m) => void handleModelChange(m)}
+              />
+            ) : (
+              <div className="rounded-lg border border-line bg-surface-subtle px-3 py-2 text-xs text-ink-secondary">
+                <p className="font-medium text-ink">
+                  {activeModelOption.displayName} ({activeModelOption.id})
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  Model selection is managed by the project owner.
+                </p>
+              </div>
+            )}
+            {modelError && (
+              <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{modelError}</p>
+            )}
+          </div>
+        </div>
+      </Card>
+
       {/* Top 3 Dynamic Summary Cards */}
-      <div className="mb-8 grid gap-4 sm:grid-cols-3">
+      <div className="mb-8 grid gap-4 sm:grid-cols-3" data-tour="requirement-findings">
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.04 }}>
           <Card className="p-5 border-l-4 border-l-emerald-500">
             <div className="flex items-center justify-between">
@@ -424,7 +499,7 @@ export function RequirementAnalysisPage() {
             <h2 className="text-base font-semibold text-ink">A. Confirmed Requirements</h2>
             <Badge variant="green">{confirmedCount}</Badge>
             {analysis.aiProvider === 'mock' && (
-              <Badge variant="amber">Demo Mode · Mock AI</Badge>
+              <Badge variant="amber">Offline Mock AI</Badge>
             )}
             {analysis.inputSourceType && analysis.inputSourceType !== 'TEXT' && (
               <Badge variant="neutral">
@@ -682,6 +757,8 @@ export function RequirementAnalysisPage() {
           </div>
         </section>
 
+        {/* Ambiguity and Assumption Detection + Dependency Impact Analysis */}
+        <div data-tour="analysis-insights" className="space-y-8">
         {/* Ambiguity and Assumption Detection */}
         {combinedAmbiguities.length > 0 && (
           <section>
@@ -844,6 +921,7 @@ export function RequirementAnalysisPage() {
             </div>
           </section>
         )}
+        </div>
       </div>
 
       {/* Bottom CTA to Page 2 */}

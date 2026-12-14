@@ -1,9 +1,8 @@
 import { NextFunction, Response } from 'express';
-import mongoose from 'mongoose';
 import { AuthenticatedRequest } from '../middleware/auth';
-import { Analysis } from '../models/Analysis';
 import { synchronizeBriefForAnalysis } from '../services/briefSyncService';
-import { AppError, ForbiddenError, NotFoundError } from '../utils/errors';
+import { resolveAnalysisAccess } from '../services/collaborationAuthService';
+import { AppError, ForbiddenError } from '../utils/errors';
 
 export async function syncBrief(
   req: AuthenticatedRequest,
@@ -12,16 +11,9 @@ export async function syncBrief(
 ): Promise<void> {
   try {
     const analysisId = String(req.params.id);
-    if (!mongoose.Types.ObjectId.isValid(analysisId)) {
-      throw new NotFoundError('Analysis not found');
-    }
-
-    const existing = await Analysis.findById(analysisId).select('userId');
-    if (!existing) {
-      throw new NotFoundError('Analysis not found');
-    }
-    if (String(existing.userId) !== req.user!.id) {
-      throw new ForbiddenError('You do not have permission to synchronize this brief');
+    const access = await resolveAnalysisAccess(analysisId, req.user!.id);
+    if (!access.canTriggerAi) {
+      throw new ForbiddenError('Only the project owner or editors can synchronize this brief');
     }
 
     const force = Boolean((req.body as { force?: boolean } | undefined)?.force);

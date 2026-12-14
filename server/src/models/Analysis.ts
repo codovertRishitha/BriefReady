@@ -1,5 +1,10 @@
 import mongoose, { Document, Schema } from 'mongoose';
 import {
+  AI_MODEL_IDS,
+  AiModelId,
+  resolveAnalysisEffectiveModel,
+} from '../services/ai/modelRegistry';
+import {
   AmbiguityItem,
   ConfirmedRequirement,
   DependencyImpactItem,
@@ -13,6 +18,7 @@ export type BriefSyncStatus = 'SYNCED' | 'OUT_OF_DATE' | 'MANUAL_OVERRIDE' | 'FA
 export interface IAnalysis extends Document {
   _id: mongoose.Types.ObjectId;
   userId: mongoose.Types.ObjectId;
+  workspaceId?: mongoose.Types.ObjectId | null;
   projectTitle: string;
   originalRequest: string;
   status: AnalysisStatus;
@@ -25,6 +31,7 @@ export interface IAnalysis extends Document {
   summaryNotes?: string;
   finalBrief?: string;
   aiProvider?: 'asi1' | 'gemini' | 'mock';
+  aiModel?: AiModelId;
   inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT' | 'IMAGE';
   inputFileName?: string;
   briefSourceVersion?: number;
@@ -44,6 +51,12 @@ const analysisSchema = new Schema<IAnalysis>(
       type: Schema.Types.ObjectId,
       ref: 'User',
       required: true,
+      index: true,
+    },
+    workspaceId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Workspace',
+      default: null,
       index: true,
     },
     projectTitle: {
@@ -98,6 +111,11 @@ const analysisSchema = new Schema<IAnalysis>(
       enum: ['asi1', 'gemini', 'mock'],
       default: 'asi1',
     },
+    aiModel: {
+      type: String,
+      enum: AI_MODEL_IDS,
+      default: undefined,
+    },
     inputSourceType: {
       type: String,
       enum: ['TEXT', 'PDF', 'DOCX', 'TXT', 'IMAGE'],
@@ -143,6 +161,11 @@ const analysisSchema = new Schema<IAnalysis>(
       transform(_doc, ret: Record<string, unknown>) {
         ret.id = String(ret._id);
         ret.userId = String(ret.userId);
+        ret.workspaceId = ret.workspaceId ? String(ret.workspaceId) : null;
+        ret.aiModel = resolveAnalysisEffectiveModel({
+          aiModel: typeof ret.aiModel === 'string' ? ret.aiModel : undefined,
+          aiProvider: typeof ret.aiProvider === 'string' ? ret.aiProvider : undefined,
+        });
         delete ret._id;
         delete ret.__v;
         return ret;
@@ -152,5 +175,6 @@ const analysisSchema = new Schema<IAnalysis>(
 );
 
 analysisSchema.index({ userId: 1, updatedAt: -1 });
+analysisSchema.index({ workspaceId: 1, updatedAt: -1 });
 
 export const Analysis = mongoose.model<IAnalysis>('Analysis', analysisSchema);

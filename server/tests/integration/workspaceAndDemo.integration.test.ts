@@ -69,7 +69,7 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
       .post('/api/invitations/accept')
       .send({ token: clientToken });
     expect(acceptClient.status).toBe(200);
-    expect(acceptClient.body.data.role).toBe('CLIENT');
+    expect(acceptClient.body.data.role).toBe('CLIENT_REVIEWER');
 
     // Reusing client token by another account is rejected
     const reuseByOutsider = await outsider.agent
@@ -81,7 +81,7 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
       .post('/api/invitations/accept')
       .send({ token: memberToken });
     expect(acceptMember.status).toBe(200);
-    expect(acceptMember.body.data.role).toBe('TEAM_MEMBER');
+    expect(acceptMember.body.data.role).toBe('EDITOR');
 
     // Client can read the invited project, sees it in list (no duplicates, no owner shareLinks),
     // and can comment & approve scope, but CANNOT invite members or mutate/delete analysis directly
@@ -95,7 +95,7 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
       (a) => a.id === analysisId
     );
     expect(clientMatched).toHaveLength(1);
-    expect(clientMatched[0].memberRole).toBe('CLIENT');
+    expect(clientMatched[0].memberRole).toBe('CLIENT_REVIEWER');
 
     expect((await client.agent.delete(`/api/analyses/${analysisId}`)).status).toBe(403);
     expect(
@@ -132,28 +132,44 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
       .send({ role: 'CLIENT' });
     expect(clientInviteAttempt.status).toBe(403);
 
-    // Team member can comment, but CANNOT approve scope or invite members
+    // Editor can approve scope and comment (Phase 5 Section 3.3), but CANNOT invite members
     const memberApproveAttempt = await member.agent
       .post(`/api/analyses/${analysisId}/workspace/decisions`)
       .send({
         decisionType: 'SCOPE_APPROVAL',
         scopeItemId,
-        summary: 'Unauthorized approval attempt.',
+        summary: 'Editor scope approval.',
       });
-    expect(memberApproveAttempt.status).toBe(403);
+    expect(memberApproveAttempt.status).toBe(201);
 
     const memberComment = await member.agent
       .post(`/api/analyses/${analysisId}/workspace/comments`)
       .send({ targetType: 'SCOPE', targetId: scopeItemId, body: 'API work estimated at 3 days.' });
     expect(memberComment.status).toBe(201);
 
+    // Editor can edit their own comment (sets editedAt)
+    const editRes = await member.agent
+      .patch(`/api/analyses/${analysisId}/workspace/comments/${memberComment.body.data.id}`)
+      .send({ body: 'API work estimated at 4 days.' });
+    expect(editRes.status).toBe(200);
+    expect(editRes.body.data.editedAt).toBeTruthy();
+
+    // Client cannot delete Editor's comment (403)
+    expect(
+      (
+        await client.agent.delete(
+          `/api/analyses/${analysisId}/workspace/comments/${memberComment.body.data.id}`
+        )
+      ).status
+    ).toBe(403);
+
     // Owner sees workspace summary and removes member
     const summaryRes = await owner.agent.get(`/api/analyses/${analysisId}/workspace`);
     expect(summaryRes.status).toBe(200);
     expect(summaryRes.body.data.comments).toHaveLength(2);
-    expect(summaryRes.body.data.decisions).toHaveLength(1);
+    expect(summaryRes.body.data.decisions).toHaveLength(2);
     const memberRecord = (summaryRes.body.data.members as Array<{ id: string; role: string }>).find(
-      (m) => m.role === 'TEAM_MEMBER'
+      (m) => m.role === 'EDITOR'
     )!;
 
     const removeRes = await owner.agent.delete(
@@ -177,40 +193,5 @@ describe('Phase 5 Workspace Collaboration & Phase 5.1 Judge Demo (Integration)',
       .post('/api/invitations/accept')
       .send({ token: newInvite.body.data.inviteToken });
     expect(acceptRevoked.status).toBe(403);
-  });
-
-  it('isolates multiple judge demo sessions from each other and from real users', async () => {
-    const realUser = await registerUser('Real User', 'real@example.com');
-    const realCreate = await realUser.agent.post('/api/analyses').send({
-      originalRequest:
-        'Private real user project with Stripe billing and confidential client requirements.',
-    });
-    expect(realCreate.status).toBe(201);
-    const realAnalysisId = realCreate.body.data.analysis.id as string;
-
-    const judgeA = request.agent(app);
-    const sessionA = await judgeA.post('/api/demo/session');
-    expect(sessionA.status).toBe(201);
-    expect(sessionA.body.data.isDemo).toBe(true);
-    const seededA = sessionA.body.data.seededAnalysisId as string;
-
-    const judgeB = request.agent(app);
-    const sessionB = await judgeB.post('/api/demo/session');
-    expect(sessionB.status).toBe(201);
-    const seededB = sessionB.body.data.seededAnalysisId as string;
-    expect(seededA).not.toBe(seededB);
-
-    // Judge A cannot access Judge B's project or real user's project
-    expect((await judgeA.get(`/api/analyses/${seededB}`)).status).toBe(403);
-    expect((await judgeA.get(`/api/analyses/${realAnalysisId}`)).status).toBe(403);
-
-    // Judge A CAN access & reset their own demo session
-    expect((await judgeA.get(`/api/analyses/${seededA}`)).status).toBe(200);
-    const resetA = await judgeA.post('/api/demo/reset');
-    expect(resetA.status).toBe(200);
-    expect(resetA.body.data.seededAnalysisId).toBeDefined();
-
-    // Real user CANNOT invoke demo reset
-    expect((await realUser.agent.post('/api/demo/reset')).status).toBe(403);
   });
 });

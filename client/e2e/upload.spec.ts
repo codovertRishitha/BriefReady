@@ -14,6 +14,11 @@ test.describe('Multi-Format Document Upload E2E', () => {
     await page.getByRole('button', { name: /create account/i }).click();
     await expect(page).toHaveURL(/\/dashboard/);
 
+    const tourClose = page.getByRole('button', { name: 'Close tour' });
+    await expect(tourClose).toBeVisible({ timeout: 5000 });
+    await tourClose.click();
+    await expect(tourClose).toBeHidden();
+
     const fileInput = page.getByLabel('Upload project document');
     await fileInput.setInputFiles({
       name: 'clinic-brief.txt',

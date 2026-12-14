@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspacePanel } from '../components/common/WorkspacePanel';
 import { ToastProvider } from '../contexts/ToastContext';
 import { AcceptInvitePage } from '../pages/AcceptInvitePage';
-import { LoginPage } from '../pages/AuthPages';
 
 const mockGet = vi.fn();
 const mockPost = vi.fn();
@@ -19,7 +18,6 @@ vi.mock('../lib/api', () => ({
   },
 }));
 
-const mockStartDemoSession = vi.fn();
 let mockUser: { id: string; name: string; email: string } | null = {
   id: 'u1',
   name: 'Owner User',
@@ -32,7 +30,6 @@ vi.mock('../contexts/AuthContext', () => ({
     loading: false,
     login: vi.fn(),
     register: vi.fn(),
-    startDemoSession: mockStartDemoSession,
     logout: vi.fn(),
     refreshUser: vi.fn(),
   }),
@@ -46,32 +43,39 @@ vi.mock('../contexts/ThemeContext', () => ({
   }),
 }));
 
-describe('WorkspacePanel, AcceptInvitePage & Judge Demo UI', () => {
+describe('WorkspacePanel & AcceptInvitePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockUser = { id: 'u1', name: 'Owner User', email: 'owner@example.com' };
   });
 
-  it('renders members, creates invite link, posts comment, and records scope approval for OWNER', async () => {
-    mockGet.mockResolvedValue({
-      role: 'OWNER',
-      permissions: {
-        canManageMembers: true,
-        canEditRequirements: true,
-        canApproveScope: true,
-        canComment: true,
-      },
-      owner: { name: 'Owner User', email: 'owner@example.com' },
-      members: [],
-      invitations: [
-        {
-          id: 'inv1',
-          role: 'CLIENT',
-          expiresAt: new Date(Date.now() + 86400000).toISOString(),
+  it('renders members, creates invite link, posts comment, and records scope approval for PROJECT_OWNER', async () => {
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === '/workspaces') return [];
+      return {
+        role: 'PROJECT_OWNER',
+        workspaceId: null,
+        workspace: null,
+        permissions: {
+          canManageMembers: true,
+          canEditRequirements: true,
+          canApproveScope: true,
+          canComment: true,
         },
-      ],
-      comments: [],
-      decisions: [],
+        owner: { name: 'Owner User', email: 'owner@example.com' },
+        members: [],
+        grantableWorkspaceMembers: [],
+        accessRequests: [],
+        invitations: [
+          {
+            id: 'inv1',
+            role: 'CLIENT_REVIEWER',
+            expiresAt: new Date(Date.now() + 86400000).toISOString(),
+          },
+        ],
+        comments: [],
+        decisions: [],
+      };
     });
     mockPost.mockImplementation(async (path: string) => {
       if (path.endsWith('/invitations')) {
@@ -83,32 +87,34 @@ describe('WorkspacePanel, AcceptInvitePage & Judge Demo UI', () => {
 
     const user = userEvent.setup();
     render(
-      <ToastProvider>
-        <WorkspacePanel
-          analysisId="a1"
-          scopeItems={[
-            {
-              id: 's1',
-              analysisId: 'a1',
-              title: 'Checkout Flow',
-              description: 'Stripe checkout',
-              whySuggested: 'Requested',
-              potentialBenefit: 'Payments',
-              relatedRequirement: 'Payments',
-              category: 'Core',
-              selected: true,
-              isOptionalRecommendation: false,
-              priority: 'HIGH',
-              order: 1,
-              createdAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-            },
-          ]}
-        />
-      </ToastProvider>
+      <MemoryRouter>
+        <ToastProvider>
+          <WorkspacePanel
+            analysisId="a1"
+            scopeItems={[
+              {
+                id: 's1',
+                analysisId: 'a1',
+                title: 'Checkout Flow',
+                description: 'Stripe checkout',
+                whySuggested: 'Requested',
+                potentialBenefit: 'Payments',
+                relatedRequirement: 'Payments',
+                category: 'Core',
+                selected: true,
+                isOptionalRecommendation: false,
+                priority: 'HIGH',
+                order: 1,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              },
+            ]}
+          />
+        </ToastProvider>
+      </MemoryRouter>
     );
 
-    expect(await screen.findByText('Your Role: OWNER')).toBeInTheDocument();
+    expect(await screen.findByText('Your Role: PROJECT_OWNER')).toBeInTheDocument();
     expect(screen.getByText('Owner User')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /create invite link/i }));
@@ -130,9 +136,9 @@ describe('WorkspacePanel, AcceptInvitePage & Judge Demo UI', () => {
     expect(mockDelete).toHaveBeenCalledWith('/analyses/a1/workspace/invitations/inv1');
   });
 
-  it('hides invite management and scope approval options for TEAM_MEMBER role', async () => {
+  it('hides invite management and scope approval options for EDITOR role', async () => {
     mockGet.mockResolvedValue({
-      role: 'TEAM_MEMBER',
+      role: 'EDITOR',
       permissions: {
         canManageMembers: false,
         canEditRequirements: true,
@@ -147,17 +153,19 @@ describe('WorkspacePanel, AcceptInvitePage & Judge Demo UI', () => {
     });
 
     render(
-      <ToastProvider>
-        <WorkspacePanel analysisId="a1" scopeItems={[]} />
-      </ToastProvider>
+      <MemoryRouter>
+        <ToastProvider>
+          <WorkspacePanel analysisId="a1" scopeItems={[]} />
+        </ToastProvider>
+      </MemoryRouter>
     );
 
-    expect(await screen.findByText('Your Role: TEAM_MEMBER')).toBeInTheDocument();
+    expect(await screen.findByText('Your Role: EDITOR')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /create invite link/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /approve scope/i })).not.toBeInTheDocument();
   });
 
-  it('handles AcceptInvitePage acceptance and LoginPage Try Judge Demo button', async () => {
+  it('handles AcceptInvitePage acceptance', async () => {
     mockPost.mockResolvedValueOnce({ analysisId: 'a99', role: 'CLIENT' });
     const user = userEvent.setup();
 
@@ -174,21 +182,5 @@ describe('WorkspacePanel, AcceptInvitePage & Judge Demo UI', () => {
 
     await user.click(screen.getByRole('button', { name: /accept invitation/i }));
     expect(await screen.findByText('Joined Project')).toBeInTheDocument();
-
-    mockStartDemoSession.mockResolvedValueOnce('demo-a1');
-    render(
-      <ToastProvider>
-        <MemoryRouter initialEntries={['/login']}>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/analyses/:id/clarification" element={<div>Demo Loaded</div>} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    );
-
-    await user.click(screen.getByRole('button', { name: /try judge demo/i }));
-    expect(mockStartDemoSession).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText('Demo Loaded')).toBeInTheDocument();
   });
 });

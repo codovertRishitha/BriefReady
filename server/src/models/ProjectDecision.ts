@@ -6,6 +6,7 @@ export interface IProjectDecision extends Document {
   _id: mongoose.Types.ObjectId;
   analysisId: mongoose.Types.ObjectId;
   scopeItemId?: mongoose.Types.ObjectId | null;
+  supersedesId?: mongoose.Types.ObjectId | null;
   decisionType: DecisionType;
   summary: string;
   decidedBy: mongoose.Types.ObjectId;
@@ -24,6 +25,11 @@ const projectDecisionSchema = new Schema<IProjectDecision>(
     scopeItemId: {
       type: Schema.Types.ObjectId,
       ref: 'ScopeItem',
+      default: null,
+    },
+    supersedesId: {
+      type: Schema.Types.ObjectId,
+      ref: 'ProjectDecision',
       default: null,
     },
     decisionType: {

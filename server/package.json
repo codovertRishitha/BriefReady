@@ -13,6 +13,7 @@
     "test:all": "vitest run",
     "benchmark": "tsx -r dotenv/config src/evaluation/runBenchmarkCli.ts",
     "db:indexes": "tsx src/scripts/createIndexes.ts",
+    "db:migrate-roles": "tsx src/scripts/migrateProjectRoles.ts",
     "start": "node dist/server.js"
   },
   "dependencies": {

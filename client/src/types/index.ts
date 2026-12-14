@@ -3,21 +3,40 @@ export type AnalysisStatus = 'DRAFT' | 'IN_REVIEW' | 'READY';
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ShareScope = 'FULL' | 'ANALYSIS' | 'QUESTIONS' | 'SCOPE';
 export type BriefSyncStatus = 'SYNCED' | 'OUT_OF_DATE' | 'MANUAL_OVERRIDE' | 'FAILED';
+export type WorkspaceRole = 'WORKSPACE_OWNER' | 'WORKSPACE_ADMIN' | 'WORKSPACE_MEMBER';
+export type NormalizedProjectRole = 'PROJECT_OWNER' | 'EDITOR' | 'CLIENT_REVIEWER' | 'VIEWER';
+export type AiModelId = 'asi1-mini' | 'asi1' | 'asi1-ultra' | 'gemini-3.5-flash-lite';
 
 export interface User {
   id: string;
   name: string;
   email: string;
-  isDemo?: boolean;
-  demoExpiresAt?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type ProductTourStatus =
+  | 'not_started'
+  | 'in_progress'
+  | 'paused'
+  | 'completed'
+  | 'skipped'
+  | 'exited';
+
+export interface ProductTourState {
+  hasSeen: boolean;
+  status: ProductTourStatus;
+  currentChapter: number;
+  currentStep: number;
+  completedChapters: number[];
 }
 
 export interface UserSettings {
   id: string;
   userId: string;
   theme: ThemePreference;
+  defaultAiModel?: AiModelId;
+  productTour?: ProductTourState;
 }
 
 export interface ConfirmedRequirement {
@@ -79,6 +98,7 @@ export interface DependencyImpactItem {
 export interface Analysis {
   id: string;
   userId: string;
+  workspaceId?: string | null;
   projectTitle: string;
   originalRequest: string;
   status: AnalysisStatus;
@@ -91,6 +111,7 @@ export interface Analysis {
   summaryNotes?: string;
   finalBrief?: string;
   aiProvider?: 'asi1' | 'gemini' | 'mock';
+  aiModel?: AiModelId;
   inputSourceType?: 'TEXT' | 'PDF' | 'DOCX' | 'TXT' | 'IMAGE';
   inputFileName?: string;
   briefSourceVersion?: number;
@@ -118,6 +139,7 @@ export interface AnalysisSummary {
   originalRequest: string;
   requestPreview: string;
   status: AnalysisStatus;
+  workspaceId?: string | null;
   counts: {
     confirmed: number;
     unclear: number;
@@ -139,6 +161,12 @@ export interface ClarificationQuestion {
   whyItMatters: string;
   priority: PriorityLevel;
   resolved?: boolean;
+  clientResponse?: string;
+  clientRespondedBy?:
+    | string
+    | { id?: string; _id?: string; name?: string; email?: string }
+    | null;
+  clientRespondedAt?: string | null;
   deletedAt?: string | null;
   order: number;
   createdAt: string;
@@ -177,4 +205,29 @@ export interface AnalysisBundle {
   deletedQuestions?: ClarificationQuestion[];
   scopeItems: ScopeItem[];
   shareLinks?: ShareLink[];
+  access?: {
+    role: NormalizedProjectRole;
+    permissions: {
+      canManageMembers: boolean;
+      canEditRequirements: boolean;
+      canTriggerAi: boolean;
+      canAnswerQuestions: boolean;
+      canApproveScope: boolean;
+      canComment: boolean;
+      canDeleteProject: boolean;
+      canChangeModel?: boolean;
+    };
+  };
+}
+
+export interface WorkspaceSummaryItem {
+  id: string;
+  name: string;
+  description: string;
+  ownerId: string;
+  role: WorkspaceRole;
+  memberCount: number;
+  accessibleProjectCount: number;
+  createdAt: string;
+  updatedAt: string;
 }
