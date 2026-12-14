@@ -1,12 +1,15 @@
 import {
   Building2,
   ChevronDown,
+  HelpCircle,
   History,
   LayoutDashboard,
   LogOut,
   Menu,
   Moon,
+  Play,
   PlusCircle,
+  RotateCcw,
   Settings,
   Sparkles,
   Sun,
@@ -17,6 +20,8 @@ import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
+import { useTour } from '../../contexts/TourContext';
+import { TOUR_CHAPTERS } from '../../tour/tourConfig';
 import { cn } from '../ui/Primitives';
 
 interface AppShellProps {
@@ -34,6 +39,15 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  const {
+    tourState,
+    continueTutorial,
+    replayFullTour,
+    startChapter,
+    reviewCompletedChapter,
+  } = useTour();
 
   const handleLogout = async () => {
     await logout();
@@ -61,7 +75,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
           </div>
         </Link>
 
-        <nav className="mt-6 space-y-1" aria-label="Main navigation">
+        <nav className="mt-6 space-y-1" aria-label="Main navigation" data-tour="sidebar-nav">
           {navItems.map((item) => (
             <NavLink
               key={item.to}
@@ -158,6 +172,102 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
 
             <div className="flex items-center gap-2 sm:gap-3">
               {actions}
+
+              {/* Help -> Product Tour Menu */}
+              <div className="relative" data-tour="help-menu">
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen((o) => !o)}
+                  aria-label="Help and Product Tour"
+                  title="Help & Product Tour"
+                  aria-expanded={helpOpen}
+                  className="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface-elevated px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-subtle hover:text-ink"
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Help</span>
+                </button>
+
+                {helpOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-10"
+                      onClick={() => setHelpOpen(false)}
+                    />
+                    <div
+                      role="menu"
+                      aria-label="Product Tour menu"
+                      className="absolute right-0 z-20 mt-2 w-64 rounded-xl border border-line bg-surface-elevated p-1.5 shadow-card text-xs"
+                    >
+                      <div className="border-b border-line px-2.5 py-2">
+                        <p className="font-semibold text-ink">Product Tour</p>
+                        <p className="text-[11px] text-ink-muted">
+                          Interactive guide across BriefReady
+                        </p>
+                      </div>
+
+                      {(tourState.status === 'paused' || tourState.status === 'exited') && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHelpOpen(false);
+                            continueTutorial();
+                          }}
+                          className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-brand-600 hover:bg-surface-subtle dark:text-brand-400"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          Resume Tour (Step {tourState.currentStep}/12)
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setHelpOpen(false);
+                          replayFullTour();
+                        }}
+                        className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ink-secondary hover:bg-surface-subtle hover:text-ink"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Replay Full Product Tour
+                      </button>
+
+                      <div className="my-1 border-t border-line pt-1">
+                        <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                          Chapters
+                        </p>
+                        {TOUR_CHAPTERS.map((ch) => {
+                          const done = tourState.completedChapters.includes(ch.chapter);
+                          return (
+                            <button
+                              key={ch.chapter}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setHelpOpen(false);
+                                if (done) {
+                                  reviewCompletedChapter(ch.chapter);
+                                } else {
+                                  startChapter(ch.chapter);
+                                }
+                              }}
+                              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-ink-secondary hover:bg-surface-subtle hover:text-ink"
+                            >
+                              <span className="truncate">
+                                {ch.chapter}. {ch.title}
+                              </span>
+                              {done && (
+                                <span className="ml-2 text-[10px] text-emerald-500">Done</span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
 
               <button
                 type="button"

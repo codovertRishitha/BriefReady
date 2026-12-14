@@ -375,6 +375,7 @@ export function ProjectCollaborationPage() {
       <div
         role="tablist"
         aria-label="Project collaboration tabs"
+        data-tour="collaboration-tabs"
         className="mb-6 flex flex-wrap gap-1.5 border-b border-line pb-2"
       >
         {[

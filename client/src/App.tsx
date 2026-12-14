@@ -1,8 +1,10 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from './components/layout/ProtectedRoute';
+import { SpotlightOverlay } from './components/tour/SpotlightOverlay';
 import { AuthProvider } from './contexts/AuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './contexts/ToastContext';
+import { TourProvider } from './contexts/TourContext';
 import { AcceptInvitePage } from './pages/AcceptInvitePage';
 import { LoginPage, RegisterPage } from './pages/AuthPages';
 import { ClarificationScopePage } from './pages/ClarificationScopePage';
@@ -24,6 +26,7 @@ export function App() {
       <ToastProvider>
         <AuthProvider>
           <BrowserRouter>
+            <TourProvider>
             <Routes>
               <Route path="/" element={<LandingPage />} />
               <Route path="/login" element={<LoginPage />} />
@@ -114,6 +117,8 @@ export function App() {
 
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            <SpotlightOverlay />
+            </TourProvider>
           </BrowserRouter>
         </AuthProvider>
       </ToastProvider>

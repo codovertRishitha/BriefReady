@@ -1,7 +1,7 @@
 import { NextFunction, Response } from 'express';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { User } from '../models/User';
-import { ThemePreference, UserSettings } from '../models/UserSettings';
+import { ProductTourState, ThemePreference, UserSettings } from '../models/UserSettings';
 import { AiModelId, DEFAULT_AI_MODEL } from '../services/ai/modelRegistry';
 import { NotFoundError } from '../utils/errors';
 
@@ -43,10 +43,11 @@ export async function updateSettings(
   next: NextFunction
 ): Promise<void> {
   try {
-    const { theme, name, defaultAiModel } = req.body as {
+    const { theme, name, defaultAiModel, productTour } = req.body as {
       theme?: ThemePreference;
       name?: string;
       defaultAiModel?: AiModelId;
+      productTour?: ProductTourState;
     };
 
     const user = await User.findById(req.user!.id);
@@ -65,6 +66,15 @@ export async function updateSettings(
         userId: user._id,
         theme: theme ?? 'system',
         defaultAiModel: defaultAiModel ?? DEFAULT_AI_MODEL,
+        ...(productTour
+          ? {
+              productTour: {
+                ...productTour,
+                completedChapters: Array.from(new Set(productTour.completedChapters)).sort(),
+                updatedAt: new Date(),
+              },
+            }
+          : {}),
       });
     } else {
       let dirty = false;
@@ -74,6 +84,17 @@ export async function updateSettings(
       }
       if (defaultAiModel !== undefined) {
         settings.defaultAiModel = defaultAiModel;
+        dirty = true;
+      }
+      if (productTour !== undefined) {
+        settings.productTour = {
+          hasSeen: productTour.hasSeen,
+          status: productTour.status,
+          currentChapter: productTour.currentChapter,
+          currentStep: productTour.currentStep,
+          completedChapters: Array.from(new Set(productTour.completedChapters)).sort(),
+          updatedAt: new Date(),
+        };
         dirty = true;
       }
       if (dirty) {

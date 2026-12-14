@@ -1420,3 +1420,36 @@ flowchart LR
   - `src/__tests__/GmailComposer.test.tsx`: **PASS** (3/3)
   - `src/__tests__/ClarificationAnswers.test.tsx`: **PASS** (2/2)
 - **Browser / Playwright note:** Real-browser Playwright E2E regression was not executed in Phase 5 (reserved for the final integrated regression milestone; `client/e2e/full.spec.ts` should be updated in that final milestone for the new 3-stage `/analyses/:id/brief` route).
+
+---
+
+## 42. Phase 6 — Guided Product Tour
+
+### 42.1 Overview & Alignment with Phase 5
+- Implemented a **4-chapter, 12-step** interactive Guided Product Tour (`client/src/tour/tourConfig.ts`) accurately reflecting the Phase 5 UI:
+  - **Chapter 1 — Getting Started** (Steps 1–3): Dashboard & Navigation (`/dashboard`), Creating an Analysis (`create-analysis-card`), Providing Client Requirements (`client-request-input`, PDF/DOCX/TXT + plain text; no image OCR).
+  - **Chapter 2 — Understanding AI Findings** (Steps 4–6): Requirement Findings (`requirement-findings`), Ambiguity & Dependency Insights (`analysis-insights`), Clarification Questions (`clarification-questions`).
+  - **Chapter 3 — Clarifying and Finalizing Scope** (Steps 7–9): Scope Checklist (`scope-checklist`), Gmail Clarification Composer (`compose-email-btn`, Gmail handoff only; no Slack), Final Project Brief (`final-brief-card`, Step 3 of the 3-stage workflow).
+  - **Chapter 4 — Working Together and Personalization** (Steps 10–12): Project Collaboration (`collaboration-tabs`, explicitly described as a separate destination rather than Step 4), Workspaces (`workspaces-overview`), AI Model Selection (`settings-ai-model`).
+- Zero fake projects, synthetic analysis results, mock workspace data, or AI calls are created during the tour. When a user with no analyses enters Chapter 2 or Chapter 3, the tour displays an informative notice inviting them to create a real analysis first or jump to Chapter 4 while preserving their saved progress.
+
+### 42.2 Server-Side User-Scoped Persistence
+- **`server/src/models/UserSettings.ts`**: Added `ProductTourStatus`, `ProductTourState`, `DEFAULT_PRODUCT_TOUR_STATE`, and the `productTour` subdocument on `UserSettings` (scoped per `userId`).
+- **`server/src/schemas/authSchemas.ts`**: Added `productTourSchema` (validated steps 1–12, chapters 1–4, valid status enum) to `updateSettingsSchema`.
+- **`server/src/controllers/settingsController.ts`**: Persisted `productTour` updates via `PATCH /api/settings` and returned user-scoped `settings.productTour` on `/api/auth/register`, `/api/auth/login`, and `/api/auth/me`.
+
+### 42.3 Frontend Tour Engine, Overlay & Controls
+- **`client/src/contexts/TourContext.tsx`**: Manages automatic first-login launch on `/dashboard` (only once when `status === 'not_started' && !hasSeen` and `[data-tour="sidebar-nav"]` is mounted), cross-route navigation, chapter-end pauses (after Steps 3, 6, and 9), non-destructive completed-chapter review (`reviewSession` preserves `returnToState`), `Restart Current Chapter`, `Skip Tutorial`, `Exit Tutorial`, `Pause & Close`, and `Help → Product Tour` replay.
+- **`client/src/components/tour/SpotlightOverlay.tsx`**: Renders the spotlight ring, desktop/tablet floating dialog, responsive mobile bottom sheet, `Escape`-key dismissal, `prefers-reduced-motion` scroll handling, missing-target fallback notice, chapter-completion banner, and persistent `Continue Tutorial` floating pill with its 4-item menu (`Continue Tutorial`, `Review Completed Chapter`, `Restart Current Chapter`, `Exit Tutorial`).
+- **`client/src/components/layout/AppShell.tsx`**: Added `data-tour="sidebar-nav"` and the **Help → Product Tour** header menu (`data-tour="help-menu"`).
+- Added `data-tour` attributes across `DashboardPage.tsx`, `RequirementAnalysisPage.tsx`, `ClarificationScopePage.tsx`, `FinalBriefPage.tsx`, `ProjectCollaborationPage.tsx`, `WorkspacesPage.tsx`, and `SettingsPage.tsx`.
+
+### 42.4 Focused Verification Results
+- **Server:**
+  - `npm.cmd run typecheck`: **PASS**
+  - `npm.cmd run build`: **PASS**
+  - `tests/integration/productTourSettings.integration.test.ts`: **PASS** (3/3 — default `not_started` state + logout/login restoration, strict per-user isolation, `400` validation rejection for invalid payloads)
+- **Client:**
+  - `npm.cmd run typecheck`: **PASS**
+  - `npm.cmd run build`: **PASS** (`tsc -b && vite build`)
+  - `src/__tests__/ProductTour.test.tsx`: **PASS** (5/5 — 4 chapters / 12 steps Phase 5 accuracy, first-login auto-launch & persistence, chapter-end pause + `Continue Tutorial` pill + non-destructive chapter review, empty-analysis notice with zero fake data/AI calls, cross-route navigation + `Skip Tutorial`)

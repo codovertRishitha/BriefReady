@@ -449,7 +449,7 @@ export function RequirementAnalysisPage() {
       </Card>
 
       {/* Top 3 Dynamic Summary Cards */}
-      <div className="mb-8 grid gap-4 sm:grid-cols-3">
+      <div className="mb-8 grid gap-4 sm:grid-cols-3" data-tour="requirement-findings">
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.04 }}>
           <Card className="p-5 border-l-4 border-l-emerald-500">
             <div className="flex items-center justify-between">
@@ -757,6 +757,8 @@ export function RequirementAnalysisPage() {
           </div>
         </section>
 
+        {/* Ambiguity and Assumption Detection + Dependency Impact Analysis */}
+        <div data-tour="analysis-insights" className="space-y-8">
         {/* Ambiguity and Assumption Detection */}
         {combinedAmbiguities.length > 0 && (
           <section>
@@ -919,6 +921,7 @@ export function RequirementAnalysisPage() {
             </div>
           </section>
         )}
+        </div>
       </div>
 
       {/* Bottom CTA to Page 2 */}

@@ -15,11 +15,28 @@ export interface User {
   updatedAt: string;
 }
 
+export type ProductTourStatus =
+  | 'not_started'
+  | 'in_progress'
+  | 'paused'
+  | 'completed'
+  | 'skipped'
+  | 'exited';
+
+export interface ProductTourState {
+  hasSeen: boolean;
+  status: ProductTourStatus;
+  currentChapter: number;
+  currentStep: number;
+  completedChapters: number[];
+}
+
 export interface UserSettings {
   id: string;
   userId: string;
   theme: ThemePreference;
   defaultAiModel?: AiModelId;
+  productTour?: ProductTourState;
 }
 
 export interface ConfirmedRequirement {

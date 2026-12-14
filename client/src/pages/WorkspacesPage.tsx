@@ -171,7 +171,7 @@ export function WorkspacesPage() {
       title="Workspaces"
       subtitle="Collaborate inside isolated workspaces with explicit project-level permissions."
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2" data-tour="workspaces-overview">
           <Button size="sm" variant="secondary" onClick={() => setJoinOpen(true)}>
             <Link2 className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Join with Link</span>

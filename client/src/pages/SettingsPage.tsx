@@ -167,7 +167,7 @@ export function SettingsPage() {
           </div>
         </Card>
 
-        <Card className="p-6">
+        <Card className="p-6" data-tour="settings-ai-model">
           <h2 className="text-base font-semibold text-ink">Default AI Model</h2>
           <p className="mt-0.5 text-xs text-ink-secondary">
             Used as the initial selection when you create a new analysis. Existing analyses retain their independently selected models.

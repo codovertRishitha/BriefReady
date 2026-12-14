@@ -515,7 +515,7 @@ export function ClarificationScopePage() {
       </div>
 
       {/* SECTION A — AI-GENERATED CLARIFICATION QUESTIONS */}
-      <section className="mb-10">
+      <section className="mb-10" data-tour="clarification-questions">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -555,7 +555,7 @@ export function ClarificationScopePage() {
 
           <div className="flex flex-wrap items-center gap-2">
             {canTriggerAi && (
-              <Button size="sm" onClick={() => setComposerOpen(true)}>
+              <Button size="sm" onClick={() => setComposerOpen(true)} data-tour="compose-email-btn">
                 <Mail className="h-3.5 w-3.5" />
                 Compose Message
               </Button>
@@ -872,7 +872,7 @@ export function ClarificationScopePage() {
       </section>
 
       {/* SECTION B — AI-SUGGESTED SCOPE CHECKLIST (TWO SEPARATED COLUMNS) */}
-      <section>
+      <section data-tour="scope-checklist">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">

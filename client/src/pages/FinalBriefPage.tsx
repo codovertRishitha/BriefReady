@@ -234,7 +234,7 @@ export function FinalBriefPage() {
         </div>
       )}
 
-      <Card className="p-6 sm:p-8">
+      <Card className="p-6 sm:p-8" data-tour="final-brief-card">
         {mode === 'preview' ? (
           <MarkdownPreview content={briefDraft} />
         ) : (

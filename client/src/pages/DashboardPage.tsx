@@ -225,7 +225,7 @@ export function DashboardPage() {
           {submitting ? (
             <AnalyzingExperience />
           ) : (
-            <Card className="p-6">
+            <Card className="p-6" data-tour="create-analysis-card">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold text-ink">Client Project Request</h2>
@@ -330,6 +330,7 @@ export function DashboardPage() {
                 </div>
                 <textarea
                   id="client-request"
+                  data-tour="client-request-input"
                   rows={8}
                   value={originalRequest}
                   onChange={(e) => setOriginalRequest(e.target.value)}
