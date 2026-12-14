@@ -1,3 +1,34 @@
+# BriefReady — Implementation Audit & Current-State Summary
+
+## Current-State Summary (Updated December 14, 2026)
+
+> **Note:** The Round 3 Phase 0 audit below is preserved for historical engineering context. Many gaps identified in that baseline have since been implemented and verified.
+
+### Completed Implementation
+- **Three-Stage Analysis Workflow:** Requirement Analysis (`/analyses/:id/requirements`), Clarification & Scope (`/analyses/:id/clarification`), and Final Project Brief (`/analyses/:id/brief`) with `briefSyncService` automatic/forced synchronization and manual override preservation.
+- **Document Input:** Plain text (up to 15,000 chars) and PDF/DOCX/TXT uploads (up to 5 MB) via `documentParserService`.
+- **Multi-Provider AI Selection:** `asi1-mini` (default), `asi1`, `asi1-ultra`, and `gemini-3.5-flash-lite` via `modelRegistry.ts` and `geminiClient.ts`.
+- **Clarification Composer & Gmail Handoff:** Editable `EMAIL` drafts (`composerService.ts`), project/recent recipient selection (`contactsController.ts`), and prefilled Gmail web compose handoff (`gmail.ts` / `mailto.ts`).
+- **Workspaces & Project Collaboration:** 17 Mongoose models supporting two-tier RBAC (`WORKSPACE_OWNER`, `WORKSPACE_ADMIN`, `WORKSPACE_MEMBER` vs. `PROJECT_OWNER`, `EDITOR`, `CLIENT_REVIEWER`, `VIEWER`), `/workspaces`, `/analyses/:id/collaboration`, and the global Collaboration Hub at `/collaboration` (`GET /api/collaboration/hub`).
+- **Guided Product Tour:** 4 chapters, 12 steps (`tourConfig.ts`), persisted per user in `UserSettings`.
+- **Testing, Linting & CI:** Vitest unit & integration suites (`server/tests/*`, `client/src/__tests__/*`), Playwright E2E (`client/e2e/*`), ESLint configs, and `.github/workflows/ci.yml`.
+
+### Current Behavior & Corrections to Historical Notes
+- **AI Providers:** BriefReady is no longer Gemini-only; `AI_PROVIDER` defaults to `asi1` (`asi1-mini`), with `gemini` (`gemini-3.5-flash-lite`) supported alongside it. `AI_PROVIDER=mock` is explicitly blocked when `NODE_ENV=production`.
+- **Input Formats:** Image upload / OCR is **not** part of the requirement-analysis flow (PDF, DOCX, TXT, and plain text only).
+- **Clarification Channels:** Slack output was removed; the Clarification Composer generates `EMAIL` drafts only and hands off to Gmail web compose or `mailto:` without sending emails directly.
+
+### Known Limitations & Deferred Work
+- **Dependency Advisories:** `mongodb@6.20.0` (via `mongoose@8.24.12`) and `zod@3.25.76` carry upstream advisories whose fixes require major-version upgrades (`mongoose@9.x`, `zod@4.x`), deferred pending explicit approval.
+- **Deferred Future Work:** Direct email delivery (SMTP/OAuth), PDF/DOCX brief export, and OCR for scanned PDFs.
+
+### Recent Verification Evidence
+- Milestone B (`9df593f`): `server` `tsc` build passed, `collaborationHub.integration.test.ts` (2/2 passed), `client` `CollaborationHubPage.test.tsx` (2/2 passed), and `client` `tsc -b && vite build` passed.
+- Milestone C: Fresh `npm audit --omit=dev` and full `npm audit` verified across `server/` and `client/`, plus production config and `createIndexes()` safety review.
+
+---
+
+# [Historical — Phase 0 Audit Baseline]
 # BriefReady — Round 3 Repository Audit & Implementation Plan
 
 **Audit Date:** December 11, 2026  
