@@ -8,6 +8,7 @@ import { TourProvider } from './contexts/TourContext';
 import { AcceptInvitePage } from './pages/AcceptInvitePage';
 import { LoginPage, RegisterPage } from './pages/AuthPages';
 import { ClarificationScopePage } from './pages/ClarificationScopePage';
+import { CollaborationHubPage } from './pages/CollaborationHubPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { FinalBriefPage } from './pages/FinalBriefPage';
 import { HistoryPage } from './pages/HistoryPage';
@@ -55,6 +56,14 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <HistoryPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/collaboration"
+                element={
+                  <ProtectedRoute>
+                    <CollaborationHubPage />
                   </ProtectedRoute>
                 }
               />
