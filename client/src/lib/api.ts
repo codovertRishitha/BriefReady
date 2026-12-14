@@ -33,7 +33,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
 
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 95_000);
+  const timeoutMs = path.startsWith('/analyses') ? 210_000 : 95_000;
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
   const url = `${API_BASE}${path}`;
   const method = options.method || 'GET';
 
