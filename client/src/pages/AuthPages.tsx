@@ -184,7 +184,7 @@ export function LoginPage({
           <span>Judge Access</span>
         </div>
         <p className="mt-1.5 leading-relaxed text-ink-secondary">
-          Hackathon judges should sign in with the dedicated judge account rather than creating a new account.
+          Hackathon judges can sign in with the shared judge account below, or create their own account.
         </p>
 
         {hasJudgeCreds ? (
