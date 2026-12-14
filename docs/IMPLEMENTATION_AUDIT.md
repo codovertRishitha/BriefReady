@@ -1504,3 +1504,27 @@ All database-backed tests ran strictly against the isolated local Docker MongoDB
   2. `npm run db:indexes` (`server/src/scripts/createIndexes.ts`, connects with `autoIndex: false` and calls idempotent `model.createIndexes()` across all 17 models; never drops or syncs indexes).
 - **Manual Production Blockers (Not Executed Locally):**
   - User does not currently have MongoDB Atlas access; therefore `db:migrate-roles`, `db:indexes`, and verifying historical production `ASI_ONE_MODEL` values in Atlas remain manual pre-deployment steps.
+
+---
+
+## 44. Production Dependency Security Remediation
+
+### 44.1 Reproduction & Exact Dependency Inventory
+- **Starting Git state:** Branch `kavish` (`ahead 9` relative to `origin/kavish`), HEAD `321aa21`, clean working tree.
+- **Server (`npm audit --omit=dev`):** 3 production vulnerabilities (2 critical, 1 high; note `mongodb` itself carries 1 critical, 1 high, and 1 moderate advisory):
+  1. `mongodb@6.20.0` (transitive via `mongoose@8.24.12`, declared `"^8.9.5"`, which pins `"mongodb": "~6.20.0"`):
+     - **`GHSA-qmhq-mh7j-xr7c`** (Critical, `>=3.3.3 <7.8.0`): MongoDB Node.js driver SRV validation can redirect database traffic outside the expected domain (affects `mongodb+srv://` connections). Patched in `mongodb@7.8.0+`.
+     - **`GHSA-77w5-j825-v4qm`** (High, `>=6.11.0 <6.22.0`): MongoDB Node.js driver timeout can expose other users' database replies. Patched in `mongodb@6.22.0` / `7.x`.
+     - **`GHSA-c5cf-gf4q-92vj`** (Moderate, `>=6.7.0 <7.9.0`): MongoDB Node.js Driver OIDC `ENVIRONMENT` confusion bypasses `ALLOWED_HOSTS` and leaks human-callback bearer tokens. Patched in `mongodb@7.9.0+`.
+  2. `zod@3.25.76` (direct dependency, declared `"^3.24.1"`):
+     - **`GHSA-mrhx-c7xc-m3w5`** (High, `<4.6.6`): Zod can exhaust memory while validating oversized constrained collections. Patched in `zod@4.6.6+` (`npm audit` proposes `zod@4.6.7`).
+- **Client (`npm audit --omit=dev`):** 1 production vulnerability (1 high):
+  1. `zod@3.25.76` (direct dependency, declared `"^3.24.1"`):
+     - **`GHSA-mrhx-c7xc-m3w5`** (High, `<4.6.6`): Same advisory as server.
+- **Development-only advisories (separate from `--omit=dev`):** Full `npm audit` metadata reports `total: 14` (`2 critical, 1 high, 9 moderate, 2 low`) in `server` and `total: 14` (`0 critical, 3 high, 9 moderate, 2 low`) in `client`.
+
+### 44.2 Compatibility Investigation & Why Remediation Is Blocked
+- **Mongoose 8.x (`^8.9.5`):** The latest Mongoose 8 release on npm (`mongoose@8.24.13`) still pins `"mongodb": "~6.20.0"`. Therefore, no patch or minor update within Mongoose 8.x resolves `GHSA-qmhq-mh7j-xr7c` (`<7.8.0`), `GHSA-77w5-j825-v4qm` (`<6.22.0`), or `GHSA-c5cf-gf4q-92vj` (`<7.9.0`). Resolving all three requires a **major upgrade** to `mongoose@9.13.4` (`mongodb@7.9.0+`).
+- **Zod 3.x (`^3.24.1`):** `zod@3.25.76` is already the latest stable Zod 3.x release. There is **no** Zod 3.x patch for `GHSA-mrhx-c7xc-m3w5`; resolving it requires a **major upgrade** to `zod@4.6.7` (with Zod v4 schema/API compatibility review across `server` and `client`).
+- **Connection scheme context:** Local `server/.env` uses the `mongodb://` scheme (non-SRV). Production Render/Atlas `MONGODB_URI` is not accessible locally and remains **unverified** (`mongodb+srv://` is typical for Atlas, which would fall in scope of `GHSA-qmhq-mh7j-xr7c`).
+- **Decision:** Per governance rules prohibiting automatic major-version upgrades or forced overrides without explicit approval, **no manifests, lockfiles, or application files were modified**. Remediation is paused awaiting user approval of one of the major-upgrade paths (`mongoose@9.x` and/or `zod@4.x`).
