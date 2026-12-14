@@ -5,6 +5,7 @@ import {
   createInvitation,
   deleteComment,
   editComment,
+  getCollaborationHub,
   getWorkspaceSummary,
   grantWorkspaceMemberAccess,
   recordDecision,
@@ -20,6 +21,7 @@ const router = Router();
 
 router.use(requireAuth);
 
+router.get('/collaboration/hub', getCollaborationHub);
 router.post('/invitations/accept', acceptInvitation);
 router.get('/analyses/:id/workspace', getWorkspaceSummary);
 router.patch('/analyses/:id/workspace/settings', updateProjectWorkspaceSettings);

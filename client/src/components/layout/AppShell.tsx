@@ -13,6 +13,7 @@ import {
   Settings,
   Sparkles,
   Sun,
+  Users,
   X,
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
@@ -117,6 +118,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   const navItems = [
     { to: '/dashboard', label: 'New Analysis', icon: PlusCircle, end: true },
     { to: '/history', label: 'History', icon: History, end: false },
+    { to: '/collaboration', label: 'Collaboration', icon: Users, end: false },
     { to: '/workspaces', label: 'Workspaces', icon: Building2, end: false },
     { to: '/settings', label: 'Settings', icon: Settings, end: false },
   ];

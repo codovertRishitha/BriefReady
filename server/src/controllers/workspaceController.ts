@@ -806,3 +806,131 @@ export async function recordDecision(
 export async function ensureAnalysisIsAccessible(analysisId: string, userId: string) {
   return Analysis.findById(analysisId).then(async () => resolveAnalysisAccess(analysisId, userId));
 }
+
+export async function getCollaborationHub(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const userId = req.user!.id;
+    const memberships = await ProjectMember.find({ userId }).select('analysisId role').lean();
+    const memberRoleMap = new Map(
+      memberships.map((m) => [String(m.analysisId), normalizeProjectRole(m.role)])
+    );
+    const memberAnalysisIds = memberships.map((m) => m.analysisId);
+
+    const accessClauses: Record<string, unknown>[] = [
+      { userId: new mongoose.Types.ObjectId(userId) },
+    ];
+    if (memberAnalysisIds.length > 0) {
+      accessClauses.push({ _id: { $in: memberAnalysisIds } });
+    }
+
+    const analyses = await Analysis.find({ $or: accessClauses })
+      .select('projectTitle status userId workspaceId createdAt updatedAt')
+      .sort({ updatedAt: -1 })
+      .lean();
+
+    const analysisIds = analyses.map((a) => a._id);
+    const ownedAnalysisIds = analyses
+      .filter((a) => String(a.userId) === userId)
+      .map((a) => a._id);
+    const workspaceIds = Array.from(
+      new Set(
+        analyses
+          .map((a) => (a.workspaceId ? String(a.workspaceId) : null))
+          .filter((id): id is string => Boolean(id))
+      )
+    ).map((id) => new mongoose.Types.ObjectId(id));
+
+    const [workspaces, memberCounts, pendingRequests] = await Promise.all([
+      workspaceIds.length > 0
+        ? Workspace.find({ _id: { $in: workspaceIds } }).select('name').lean()
+        : Promise.resolve([]),
+      analysisIds.length > 0
+        ? ProjectMember.aggregate([
+            { $match: { analysisId: { $in: analysisIds } } },
+            { $group: { _id: '$analysisId', count: { $sum: 1 } } },
+          ])
+        : Promise.resolve([]),
+      ownedAnalysisIds.length > 0
+        ? ProjectAccessRequest.find({
+            analysisId: { $in: ownedAnalysisIds },
+            status: 'PENDING',
+          })
+            .populate('userId', 'name email')
+            .sort({ createdAt: -1 })
+            .lean()
+        : Promise.resolve([]),
+    ]);
+
+    const workspaceNameMap = new Map(workspaces.map((w) => [String(w._id), w.name]));
+    const memberCountMap = new Map(memberCounts.map((c) => [String(c._id), c.count as number]));
+
+    const pendingCountByAnalysis = new Map<string, number>();
+    for (const r of pendingRequests) {
+      const aid = String(r.analysisId);
+      pendingCountByAnalysis.set(aid, (pendingCountByAnalysis.get(aid) ?? 0) + 1);
+    }
+
+    const analysisMap = new Map(analyses.map((a) => [String(a._id), a]));
+
+    const projects = analyses.map((a) => {
+      const id = String(a._id);
+      const isOwner = String(a.userId) === userId;
+      const memberRole = isOwner ? 'PROJECT_OWNER' : memberRoleMap.get(id) ?? 'VIEWER';
+      const wsId = a.workspaceId ? String(a.workspaceId) : null;
+      return {
+        id,
+        projectTitle: a.projectTitle,
+        status: a.status,
+        memberRole,
+        isOwner,
+        workspaceId: wsId,
+        workspaceName: wsId ? workspaceNameMap.get(wsId) ?? null : null,
+        memberCount: memberCountMap.get(id) ?? 0,
+        pendingRequestCount: isOwner ? pendingCountByAnalysis.get(id) ?? 0 : 0,
+        createdAt: a.createdAt,
+        updatedAt: a.updatedAt,
+      };
+    });
+
+    const formattedRequests = pendingRequests.map((r) => {
+      const aid = String(r.analysisId);
+      const proj = analysisMap.get(aid);
+      const wsId = r.workspaceId ? String(r.workspaceId) : proj?.workspaceId ? String(proj.workspaceId) : null;
+      const reqUser = r.userId as unknown as {
+        _id?: mongoose.Types.ObjectId;
+        name?: string;
+        email?: string;
+      } | null;
+      return {
+        id: String(r._id),
+        analysisId: aid,
+        projectTitle: proj?.projectTitle ?? 'Project',
+        workspaceId: wsId,
+        workspaceName: wsId ? workspaceNameMap.get(wsId) ?? null : null,
+        message: r.message ?? '',
+        createdAt: r.createdAt,
+        user: reqUser
+          ? {
+              id: String(reqUser._id ?? r.userId),
+              name: reqUser.name ?? '',
+              email: reqUser.email ?? '',
+            }
+          : { id: String(r.userId), name: '', email: '' },
+      };
+    });
+
+    res.json({
+      success: true,
+      data: {
+        projects,
+        pendingAccessRequests: formattedRequests,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
